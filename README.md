@@ -4,7 +4,17 @@ Minimal starter for [ComputeWorks](https://luma.com/g8mm8h5v) Track 3: Verifiabl
 
 ## Track
 
-Build an agent that only performs permitted actions and signs evidence inside its sandbox, or a checker that rejects evidence of unauthorised actions. Demonstrate a permitted call, a failed escape and independently checkable evidence using Solana confidential compute.
+The official brief: "Let an agent use credentials and tools, and publish a proof that it never left the harness." Build either an agent that calls only the tools its harness allows and signs each call from inside that sandbox, or a checker that rejects any action the harness did not permit. The demo must show "the allowed tool call completing, the escape failing, and a record anyone can check", using Solana confidential compute. Submissions are a repo with a README and a 5-minute live demo; see the [event page](https://luma.com/g8mm8h5v) for the schedule.
+
+What this starter covers:
+
+| Demo requirement | Covered here |
+|---|---|
+| Allowed tool call completes | Partly. `examples/tool-calling/` makes one permitted read-only call. |
+| Escape fails | No. You build the sandbox and the escape attempt; argument validation is not a sandbox. |
+| A record anyone can check | Half. `verify.ts` checks a signer's on-chain record; `sign.ts` cannot produce evidence without a confidential VM. |
+
+The event runs with Google Cloud. Upstream records Google Cloud Confidential Space signers as platform 3, which this verifier rejects. Confirm which platform your confidential VM registers as before you rely on `verify.ts`.
 
 ## Structure
 
