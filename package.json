@@ -1,0 +1,25 @@
+{
+  "name": "computeworks-solanakit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal developer starter for ComputeWorks Track 3: Verifiable AI Agents",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.ts",
+    "example:tools": "node --experimental-strip-types --env-file-if-exists=.env examples/tool-calling/agent.ts",
+    "example:sign": "node --experimental-strip-types examples/attestation/sign.ts",
+    "example:verify": "node --experimental-strip-types examples/attestation/verify.ts"
+  },
+  "dependencies": {
+    "@solana/kit": "6.3.0",
+    "openai": "7.65.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3"
+  }
+}
