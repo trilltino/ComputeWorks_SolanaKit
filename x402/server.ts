@@ -11,8 +11,8 @@
 // side effects inside it (writes, external calls) happen before settlement and are
 // not undone. Keep handlers side-effect free, or make their effects safe to repeat.
 import express, { type Express, type RequestHandler } from 'express';
-import { paymentMiddleware, x402ResourceServer } from '@x402/express';
-import { HTTPFacilitatorClient, type FacilitatorClient } from '@x402/core/server';
+import { paymentMiddleware } from '@x402/express';
+import { HTTPFacilitatorClient, x402ResourceServer, type FacilitatorClient } from '@x402/core/server';
 import { ExactSvmScheme } from '@x402/svm/exact/server';
 import { parseHttpUrl, parseAddress, parseAmount } from '../solana/rpc.ts';
 import { parsePaymentNetwork, parseTimeoutSeconds } from './terms.ts';

@@ -11,6 +11,7 @@ import {
   type Commitment,
   type RpcTransport,
 } from '@solana/kit';
+import { getSysvarClockDecoder, SYSVAR_CLOCK_ADDRESS } from '@solana/sysvars';
 
 export const DEVNET_RPC_URL = 'https://api.devnet.solana.com';
 
@@ -21,9 +22,10 @@ export const SOLANA_NETWORKS = {
   mainnet: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
 } as const;
 
-export const CLOCK_SYSVAR = address('SysvarC1ock11111111111111111111111111111111');
+export const CLOCK_SYSVAR = SYSVAR_CLOCK_ADDRESS;
 export const U64_MAX = 2n ** 64n - 1n;
 const SYSVAR_PROGRAM = address('Sysvar1111111111111111111111111111111111111');
+const CLOCK_DECODER = getSysvarClockDecoder();
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 600_000;
 
@@ -200,14 +202,14 @@ export interface ClockSnapshot {
   unixTimestamp: bigint;
 }
 
-/** Clock sysvar: 40 bytes owned by the sysvar program. slot u64 @0, unix_timestamp i64 @32. */
+/** Clock sysvar decoded by the official fixed-size codec, and owned by the sysvar program. */
 export function decodeClock(account: AccountSnapshot | null): ClockSnapshot {
   if (!account) throw new Error('RPC returned no Clock sysvar');
-  if (account.owner !== SYSVAR_PROGRAM || account.data.length !== 40) {
+  if (account.owner !== SYSVAR_PROGRAM || account.data.length !== CLOCK_DECODER.fixedSize) {
     throw new Error('Clock sysvar account is malformed');
   }
-  const view = new DataView(account.data.buffer, account.data.byteOffset, account.data.byteLength);
-  return { slot: view.getBigUint64(0, true), unixTimestamp: view.getBigInt64(32, true) };
+  const clock = CLOCK_DECODER.decode(account.data);
+  return { slot: clock.slot, unixTimestamp: clock.unixTimestamp };
 }
 
 export const toHex = (bytes: Uint8Array): string =>
