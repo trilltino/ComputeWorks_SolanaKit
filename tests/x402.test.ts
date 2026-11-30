@@ -203,7 +203,7 @@ test('terms and resource URLs are checked before any request', async () => {
 test("the SDK's own spend controls are aligned to the buyer's cap", async () => {
   // The SDK filters the over-cap option before building a transaction, so no RPC call is made.
   const create = svmPaymentCreator(await generateKeyPairSigner(), checkTerms({ ...TERMS, maxAmount: '500' }));
-  await assert.rejects(create({ x402Version: 2, resource: { url: 'https://api.test/r' }, accepts: [REQUIREMENT] }));
+  await assert.rejects(create({ x402Version: 2, resource: { url: 'https://api.test/r' }, accepts: [REQUIREMENT] }), /spendControls/);
 });
 
 test('on-chain payment check: success, exact amount, payer and recipient', async () => {
