@@ -5,19 +5,26 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  appendTransactionMessageInstructions,
+  compileTransactionMessage,
+  createTransactionMessage,
+  decompileTransactionMessage,
   getAddressEncoder,
   getBase58Decoder,
   getCompiledTransactionMessageDecoder,
   getCompiledTransactionMessageEncoder,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
   type Address,
 } from '@solana/kit';
-import { computeCommitment, hashAction, hashCompiledAction } from '../src/attestation/action-hash.ts';
+import { computeCommitment, hashAction, hashCompiledAction } from '../attestation/action-hash.ts';
 import {
   decodeVerifierInstruction,
   inspectMessage,
   inspectTransaction,
-} from '../src/attestation/transactions.ts';
-import { decodeMessage, type CompiledInstruction, type CompiledMessage } from '../src/solana/message.ts';
+} from '../attestation/transactions.ts';
+import { decodeMessage, type CompiledMessage } from '../solana/message.ts';
 import { addressOf, b64, BLOCKHASH, fakeRpc, filled } from './helpers.ts';
 
 const fixture = JSON.parse(
@@ -188,19 +195,10 @@ test('malformed and unsupported messages are refused explicitly', () => {
       { programIndex: 2, accountIndices: [0, 3], data: Uint8Array.of(1) },
     ],
   };
+  // Upstream's hash_compiled_action and its signing sidecar refuse lookup tables; so does this kit.
   const lut = inspectMessage({ ...base, lookupAccountCount: 1 }, PID).modeB[0];
   assert.deepEqual([lut?.actionHashMatches, lut?.recomputedActionHash], [false, null]);
   assert.match(lut?.note ?? '', /unsupported: unresolved address lookup tables/);
-  const [verifierIx] = base.instructions as [CompiledInstruction];
-  const v1 = inspectMessage(
-    {
-      ...base,
-      version: 1,
-      instructions: [verifierIx, { programIndex: 2, accountIndices: [0], data: Uint8Array.of(1) }],
-    },
-    PID,
-  ).modeB[0];
-  assert.match(v1?.note ?? '', /unsupported: upstream defines this digest for legacy and v0/);
   // A hand-built message is re-validated, not trusted.
   assert.throws(
     () =>
@@ -287,14 +285,14 @@ function txRpc(meta: unknown, transaction = wire()) {
 test('inspection keeps success, failure, absence and commitment separate', async () => {
   // The synthetic wire transaction carries upstream's message unchanged.
   assert.deepEqual(Uint8Array.from(Buffer.from(fixture.nitroModeB.wire, 'hex')).subarray(65), nitroMessage());
-  const ok = await inspectTransaction(txRpc({ err: null }), SIG, { verifierProgram: PID });
+  const ok = await inspectTransaction(txRpc({ err: null }), SIG, { verifierProgramId: PID });
   assert.deepEqual(
     [ok.found, ok.succeeded, ok.error, ok.commitment, ok.modeB[0]?.actionHashMatches],
     [true, true, null, 'finalized', true],
   );
   // A failed transaction can still carry a matching hash: the two facts are reported separately.
   const failed = await inspectTransaction(txRpc({ err: { InstructionError: [0, { Custom: 2n }] } }), SIG, {
-    verifierProgram: PID,
+    verifierProgramId: PID,
     commitment: 'confirmed',
   });
   assert.deepEqual(
@@ -302,11 +300,11 @@ test('inspection keeps success, failure, absence and commitment separate', async
     [false, true, 'confirmed'],
   );
   assert.match(failed.error ?? '', /Custom/);
-  const missing = await inspectTransaction(txRpc(undefined), SIG, { verifierProgram: PID });
+  const missing = await inspectTransaction(txRpc(undefined), SIG, { verifierProgramId: PID });
   assert.deepEqual([missing.found, missing.succeeded], [false, false]);
   await assert.rejects(inspectTransaction(txRpc({ err: null }), 'not-a-signature'), TypeError);
   await assert.rejects(
-    inspectTransaction(txRpc({ err: null }), OTHER_SIG, { verifierProgram: PID }),
+    inspectTransaction(txRpc({ err: null }), OTHER_SIG, { verifierProgramId: PID }),
     /different transaction/,
   );
   await assert.rejects(
@@ -319,6 +317,44 @@ test('inspection keeps success, failure, absence and commitment separate', async
       SIG,
     ),
   );
+});
+
+test('Mode B commitments are identical for legacy, v0 and v1 compilations of the upstream vector', () => {
+  // Upstream's hash_compiled_action takes any versioned message: the digest covers the
+  // consumer's ordered account metas and data, not the message format.
+  const decompiled = decompileTransactionMessage(
+    getCompiledTransactionMessageDecoder().decode(nitroMessage()),
+  );
+  for (const version of [0, 1] as const) {
+    const rebuilt = pipe(
+      createTransactionMessage({ version }),
+      (message) => setTransactionMessageFeePayer(decompiled.feePayer.address, message),
+      (message) =>
+        setTransactionMessageLifetimeUsingBlockhash(
+          { blockhash: BLOCKHASH, lastValidBlockHeight: 1n },
+          message,
+        ),
+      (message) => appendTransactionMessageInstructions(decompiled.instructions, message),
+    );
+    const message = decodeMessage(
+      Uint8Array.from(getCompiledTransactionMessageEncoder().encode(compileTransactionMessage(rebuilt))),
+    );
+    assert.equal(message.version, version);
+    assert.equal(hex(hashCompiledAction(message, 1)), fixture.hashes.compiled, `v${version}`);
+    assert.equal(inspectMessage(message, PID).modeB[0]?.actionHashMatches, true, `v${version}`);
+  }
+});
+
+test('verifier instruction names follow upstream discriminator constants', () => {
+  // Byte arrays from programs/solana-confidential-compute-verifier/src/payload.rs at 53e4e42.
+  const nameOf = (discriminator: number[]) =>
+    decodeVerifierInstruction(0, Uint8Array.from([...discriminator, 0])).name;
+  assert.match(nameOf([70, 183, 171, 140, 168, 137, 54, 149]), /issue_tdx_challenge/);
+  assert.match(nameOf([210, 155, 95, 37, 125, 174, 77, 73]), /verify_tdx_qe_report/);
+  assert.match(nameOf([173, 239, 124, 214, 245, 185, 23, 137]), /verify_tdx_quote/);
+  assert.match(nameOf([228, 65, 209, 71, 242, 135, 131, 17]), /register_vcek/);
+  assert.match(nameOf([133, 48, 83, 164, 186, 133, 18, 227]), /close_attested_signer/);
+  assert.match(nameOf([29, 255, 42, 68, 101, 76, 161, 110]), /close_stale_nonce/);
 });
 
 test('compiled message round trip is byte-identical', () => {

@@ -14,8 +14,8 @@ import express, { type Express, type RequestHandler } from 'express';
 import { paymentMiddleware, x402ResourceServer } from '@x402/express';
 import { HTTPFacilitatorClient, type FacilitatorClient } from '@x402/core/server';
 import { ExactSvmScheme } from '@x402/svm/exact/server';
-import { checkHttpUrl, parseAddress, parseAmount } from '../solana/rpc.ts';
-import { checkNetwork, checkTimeoutSeconds } from './terms.ts';
+import { parseHttpUrl, parseAddress, parseAmount } from '../solana/rpc.ts';
+import { parsePaymentNetwork, parseTimeoutSeconds } from './terms.ts';
 
 export { DEVNET_USDC, SOLANA_DEVNET, SOLANA_MAINNET } from './terms.ts';
 export const X402_ORG_FACILITATOR = 'https://x402.org/facilitator';
@@ -28,8 +28,8 @@ export interface PaidRoute {
   asset: string;
   /** Exact price in the asset's base units, as an integer string. */
   amount: string;
-  /** Receives the payment. Needs an associated token account for `asset`. */
-  payTo: string;
+  /** Receives the payment (the x402 `payTo`). Needs an associated token account for `asset`. */
+  recipient: string;
   description: string;
   /** Default 60. */
   maxTimeoutSeconds?: number;
@@ -48,11 +48,11 @@ export function createPaidApi(
   ) {
     throw new TypeError('path must be a plain absolute path such as /market-data');
   }
-  const network = checkNetwork(route.network, route.allowMainnet === true);
+  const network = parsePaymentNetwork(route.network, route.allowMainnet === true);
   const asset = parseAddress(route.asset, 'asset');
-  const payTo = parseAddress(route.payTo, 'payTo');
+  const recipient = parseAddress(route.recipient, 'recipient');
   const amount = parseAmount(route.amount, 'amount', { positive: true });
-  const maxTimeoutSeconds = checkTimeoutSeconds(route.maxTimeoutSeconds ?? 60);
+  const maxTimeoutSeconds = parseTimeoutSeconds(route.maxTimeoutSeconds ?? 60);
   if (typeof route.description !== 'string' || !route.description.trim() || route.description.length > 500) {
     throw new TypeError('description must be 1 to 500 characters');
   }
@@ -67,7 +67,7 @@ export function createPaidApi(
           accepts: {
             scheme: 'exact',
             network,
-            payTo,
+            payTo: recipient,
             price: { asset, amount: amount.toString(), extra: {} },
             maxTimeoutSeconds,
           },
@@ -84,6 +84,6 @@ export function createPaidApi(
 
 /** HTTP facilitator client. https only (or http on localhost). */
 export function httpFacilitator(url: string = X402_ORG_FACILITATOR): FacilitatorClient {
-  checkHttpUrl(url, 'Facilitator URL');
+  parseHttpUrl(url, 'Facilitator URL');
   return new HTTPFacilitatorClient({ url });
 }

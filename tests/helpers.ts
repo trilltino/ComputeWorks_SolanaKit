@@ -20,8 +20,8 @@ import {
   type Instruction,
   type KeyPairSigner,
 } from '@solana/kit';
-import { TOKEN_PROGRAMS } from '../src/solana/balances.ts';
-import { associatedTokenAddress, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM } from '../src/x402/exact.ts';
+import { TOKEN_PROGRAMS } from '../solana/balances.ts';
+import { associatedTokenAddress, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM } from '../x402/exact.ts';
 
 export type Handler = (params: unknown[], signal?: AbortSignal) => unknown;
 export type Call = { method: string; params: unknown[] };
@@ -85,18 +85,36 @@ export const delay = (ms: number, signal?: AbortSignal) =>
 
 export const BLOCKHASH = '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi' as Blockhash;
 
-/** A minimal JSON-RPC server on 127.0.0.1 for code that builds its own RPC client from a URL (the x402 SDK). */
-export async function rpcServer(handlers: Record<string, (params: unknown[]) => unknown>) {
-  const server = createServer((req, res) => {
+/** An HTTP failure a test injects instead of a JSON-RPC answer. */
+export interface HttpFailure {
+  status: number;
+  headers?: Record<string, string>;
+}
+
+/**
+ * A minimal JSON-RPC server on 127.0.0.1, for code that builds its own RPC client from a
+ * URL (createRpc, the x402 SDK). `intercept` may answer a call with an HTTP failure instead.
+ */
+export async function rpcServer(
+  handlers: Record<string, (params: unknown[]) => unknown>,
+  intercept: (method: string) => HttpFailure | undefined = () => undefined,
+) {
+  const server = createServer((request, response) => {
     let body = '';
-    req.on('data', (c) => {
-      body += c;
+    request.on('data', (chunk) => {
+      body += chunk;
     });
-    req.on('end', () => {
+    request.on('end', () => {
       const { id, method, params } = JSON.parse(body) as { id: number; method: string; params: unknown[] };
+      const failure = intercept(method);
+      if (failure) {
+        response.writeHead(failure.status, failure.headers ?? {});
+        response.end();
+        return;
+      }
       const handler = handlers[method];
-      res.setHeader('content-type', 'application/json');
-      res.end(
+      response.setHeader('content-type', 'application/json');
+      response.end(
         JSON.stringify(
           handler
             ? { jsonrpc: '2.0', id, result: handler(params) }

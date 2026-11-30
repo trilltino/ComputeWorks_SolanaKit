@@ -1,12 +1,12 @@
 // Public Solana primitives. Import from here; other exports of the individual files are internal.
 export {
-  checkHttpUrl,
   createRpc,
-  deadline,
+  deadlineSignal,
   formatUnits,
   getClusterNetwork,
   parseAddress,
   parseAmount,
+  parseHttpUrl,
   safeErrorMessage,
   DEVNET_RPC_URL,
   SOLANA_NETWORKS,
@@ -48,8 +48,10 @@ export {
 } from './signer.ts';
 export {
   decodeMessage,
+  decodeRpcTransaction,
   decodeWireTransaction,
   type CompiledInstruction,
   type CompiledMessage,
+  type DecodedRpcTransaction,
   type DecodedTransaction,
 } from './message.ts';

@@ -3,26 +3,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import type { ChatCompletion } from 'openai/resources/chat/completions';
-import { LIMITS, runToolLoop, type ChatClient } from '../examples/tool-calling/agent.ts';
-import { getSolBalancesTool } from '../examples/tool-calling/custom-tool.ts';
+import { LIMITS, runToolLoop, type ChatClient } from '../examples/starter/agent.ts';
+import { getSolBalancesTool } from '../examples/starter/custom-tool.ts';
+import { createRegistry, defineTool, runTool } from '../tools/index.ts';
 import {
-  createRegistry,
-  defineTool,
-  runTool,
-  toolDefinitions,
-  READ_ONLY_TOOLS,
   MAX_TOKEN_ACCOUNTS_FOR_MODEL,
-  type ToolContext,
-} from '../examples/tool-calling/tools.ts';
-import { TOKEN_PROGRAMS } from '../src/solana/balances.ts';
+  READ_ONLY_SOLANA_TOOLS,
+  type SolanaToolContext,
+} from '../tools/solana.ts';
+import { TOKEN_PROGRAMS } from '../solana/balances.ts';
 import { delay, fakeRpc, type Call } from './helpers.ts';
 
 const WALLET = 'CKPKJWNdJEqa81x7CkZ14BVPiY6y16Sxs7owznqtWYp5';
 const calls: Call[] = [];
-const ctx: ToolContext = {
+const ctx: SolanaToolContext = {
   rpc: fakeRpc({ getBalance: () => ({ context: { slot: 3n }, value: 1500000000n }) }, calls),
 };
-const registry = createRegistry(READ_ONLY_TOOLS);
+const registry = createRegistry(READ_ONLY_SOLANA_TOOLS);
 
 test('a valid call runs the real function with the session RPC client', async () => {
   const before = calls.length;
@@ -60,8 +57,8 @@ test('malformed tool requests come back as errors, never exceptions', async () =
 });
 
 test('structured arguments: arrays, optional enums and their JSON Schema come from one definition', async () => {
-  const withCustom = createRegistry([...READ_ONLY_TOOLS, getSolBalancesTool]);
-  const def = toolDefinitions(withCustom).find((d) => d.name === 'get_sol_balances');
+  const withCustom = createRegistry([...READ_ONLY_SOLANA_TOOLS, getSolBalancesTool]);
+  const def = withCustom.definitions.find((definition) => definition.name === 'get_sol_balances');
   assert.deepEqual(def?.inputSchema, {
     type: 'object',
     properties: {
@@ -99,7 +96,7 @@ test('structured arguments: arrays, optional enums and their JSON Schema come fr
 });
 
 test('every default tool has a closed, read-only schema', () => {
-  const defs = toolDefinitions(registry);
+  const defs = registry.definitions;
   assert.deepEqual(defs.map((d) => d.name).sort(), [
     'get_oracle_price',
     'get_sol_balance',
@@ -111,7 +108,7 @@ test('every default tool has a closed, read-only schema', () => {
     assert.equal(d.inputSchema.$schema, undefined);
     assert.doesNotMatch(d.name, /send|sign|transfer|pay|swap/);
   }
-  assert.throws(() => createRegistry([...READ_ONLY_TOOLS, ...READ_ONLY_TOOLS]), /duplicate/);
+  assert.throws(() => createRegistry([...READ_ONLY_SOLANA_TOOLS, ...READ_ONLY_SOLANA_TOOLS]), /duplicate/);
   assert.throws(() => createRegistry([{ ...getSolBalancesTool, name: 'Bad Name' }]), /invalid tool name/);
 });
 
@@ -137,10 +134,11 @@ test('size limits, timeouts, cancellation and redacted failures', async () => {
     },
   });
   const tools = createRegistry([echo, slow, leaky]);
+  const localContext = { signal: AbortSignal.timeout(1_000) };
   assert.match(
     String(
       (
-        (await runTool(tools, 'echo', JSON.stringify({ n: 1, pad: 'x'.repeat(5000) }), ctx)) as {
+        (await runTool(tools, 'echo', JSON.stringify({ n: 1, pad: 'x'.repeat(5000) }), localContext)) as {
           error: string;
         }
       ).error,
@@ -148,14 +146,17 @@ test('size limits, timeouts, cancellation and redacted failures', async () => {
     /at most 4096 bytes/,
   );
   assert.match(
-    String(((await runTool(tools, 'echo', JSON.stringify({ n: 20_000 }), ctx)) as { error: string }).error),
+    String(
+      ((await runTool(tools, 'echo', JSON.stringify({ n: 20_000 }), localContext)) as { error: string })
+        .error,
+    ),
     /larger than 16384/,
   );
-  assert.equal((await runTool(tools, 'echo', JSON.stringify({ n: 3 }), ctx)).ok, true);
+  assert.equal((await runTool(tools, 'echo', JSON.stringify({ n: 3 }), localContext)).ok, true);
   assert.match(
     String(
       (
-        (await runTool(tools, 'slow', '{}', ctx, {
+        (await runTool(tools, 'slow', '{}', localContext, {
           maxArgumentBytes: 100,
           maxResultBytes: 100,
           timeoutMs: 20,
@@ -164,9 +165,9 @@ test('size limits, timeouts, cancellation and redacted failures', async () => {
     ),
     /timed out or was cancelled/,
   );
-  const cancelled = await runTool(tools, 'slow', '{}', { ...ctx, signal: AbortSignal.abort() });
+  const cancelled = await runTool(tools, 'slow', '{}', { signal: AbortSignal.abort() });
   assert.match(cancelled.ok ? '' : cancelled.error, /cancelled/);
-  const leak = await runTool(tools, 'leaky', '{}', ctx);
+  const leak = await runTool(tools, 'leaky', '{}', localContext);
   assert.ok(!leak.ok && leak.error.includes('[url]') && !leak.error.includes('SECRET'));
 });
 
@@ -245,7 +246,7 @@ function greedyModel(callsPerResponse: number) {
 
 test('model loop: exact request limit, no tools on the final request, total and per-response call limits', async () => {
   const counted: Call[] = [];
-  const session: ToolContext = {
+  const session: SolanaToolContext = {
     rpc: fakeRpc({ getBalance: () => ({ context: { slot: 1n }, value: 1n }) }, counted),
   };
   const m = greedyModel(6);

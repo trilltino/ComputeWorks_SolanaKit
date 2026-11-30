@@ -5,29 +5,38 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { RequestHandler } from 'express';
-import { encodePaymentRequiredHeader, encodePaymentResponseHeader } from '@x402/core/http';
+import {
+  decodePaymentSignatureHeader,
+  encodePaymentRequiredHeader,
+  encodePaymentResponseHeader,
+} from '@x402/core/http';
 import type { FacilitatorClient } from '@x402/core/server';
 import type { PaymentRequired, PaymentRequirements, SettleResponse, VerifyResponse } from '@x402/core/types';
+import {
+  declarePaymentIdentifierExtension,
+  extractPaymentIdentifier,
+  PAYMENT_IDENTIFIER,
+} from '@x402/extensions/payment-identifier';
 import { AccountRole, generateKeyPairSigner, type Address } from '@solana/kit';
 import { getTransferSolInstruction } from '@solana-program/system';
 import {
-  checkTerms,
+  parsePaymentTerms,
   purchase,
   selectPaymentOption,
-  svmPaymentCreator,
+  createSvmPaymentSigner,
   verifySettlement,
   DEVNET_USDC,
   SOLANA_DEVNET,
   SOLANA_MAINNET,
-  type CreatePayment,
+  type PaymentSigner,
   type PaymentTerms,
   type PurchaseResult,
   type SettlementExpectation,
-} from '../src/x402/client.ts';
-import { createPaidApi, httpFacilitator } from '../src/x402/server.ts';
-import { TOKEN_PROGRAMS } from '../src/solana/balances.ts';
-import { decodeWireTransaction } from '../src/solana/message.ts';
-import { decodeBase64, U64_MAX } from '../src/solana/rpc.ts';
+} from '../x402/client.ts';
+import { createPaidApi, httpFacilitator } from '../x402/server.ts';
+import { TOKEN_PROGRAMS } from '../solana/balances.ts';
+import { decodeWireTransaction } from '../solana/message.ts';
+import { decodeBase64, U64_MAX } from '../solana/rpc.ts';
 import { b64, BLOCKHASH, fakeRpc, mintBytes, paymentTx, rpcServer } from './helpers.ts';
 
 const BUYER = await generateKeyPairSigner();
@@ -35,7 +44,12 @@ const FEE_PAYER = await generateKeyPairSigner();
 const PAY_TO = (await generateKeyPairSigner()).address;
 const OTHER = (await generateKeyPairSigner()).address;
 const SIG = '5xK9mF3jQWXbT8h2Ndi4LVfVYzc3eeK6dNJj4tKD5vhqRq5aG3JYtJUTBrGxXjmVprJ8x2WgvNHKf9m6cLZmYQe1';
-const TERMS: PaymentTerms = { network: SOLANA_DEVNET, asset: DEVNET_USDC, payTo: PAY_TO, maxAmount: '1000' };
+const TERMS: PaymentTerms = {
+  network: SOLANA_DEVNET,
+  asset: DEVNET_USDC,
+  expectedRecipient: PAY_TO,
+  maxAmount: '1000',
+};
 
 function facilitator(
   o: { verify?: VerifyResponse; settle?: SettleResponse; transactionVersions?: number[] } = {},
@@ -81,7 +95,7 @@ async function withServer(
       network: SOLANA_DEVNET,
       asset: DEVNET_USDC,
       amount: '1000',
-      payTo: PAY_TO,
+      recipient: PAY_TO,
       description: 'test',
     },
     f,
@@ -98,7 +112,7 @@ async function withServer(
 }
 
 /** The real SDK signer, with mint and blockhash served by a local RPC stub. */
-async function withSdkSigner(run: (create: CreatePayment) => Promise<void>, maxAmount = '1000') {
+async function withSdkSigner(run: (create: PaymentSigner) => Promise<void>, maxAmount = '1000') {
   const rpc = await rpcServer({
     getAccountInfo: () => ({
       context: { slot: 1 },
@@ -117,7 +131,7 @@ async function withSdkSigner(run: (create: CreatePayment) => Promise<void>, maxA
     }),
   });
   try {
-    await run(svmPaymentCreator(BUYER, checkTerms({ ...TERMS, maxAmount }), rpc.url));
+    await run(createSvmPaymentSigner(BUYER, parsePaymentTerms({ ...TERMS, maxAmount }), rpc.url));
   } finally {
     await rpc.close();
   }
@@ -126,7 +140,7 @@ async function withSdkSigner(run: (create: CreatePayment) => Promise<void>, maxA
 /** A creator returning a hand-built transaction (optionally deviating from the terms) with honest metadata. */
 function craftedCreator(deviation: Partial<Parameters<typeof paymentTx>[0]> = {}) {
   const seen: PaymentRequired[] = [];
-  const create: CreatePayment = async (required) => {
+  const create: PaymentSigner = async (required) => {
     seen.push(required);
     const accepted = required.accepts[0] as PaymentRequirements;
     const tx = await paymentTx({
@@ -171,7 +185,7 @@ test('paid request with the real SDK signer (v0 and v1): one validated option, c
     const f = facilitator(transactionVersions ? { transactionVersions: [...transactionVersions] } : {});
     await withSdkSigner(async (sdk) => {
       const seen: PaymentRequired[] = [];
-      const create: CreatePayment = (r) => {
+      const create: PaymentSigner = (r) => {
         seen.push(r);
         return sdk(r);
       };
@@ -198,7 +212,10 @@ test('paid request with the real SDK signer (v0 and v1): one validated option, c
 
 test("the SDK's own spend controls are aligned to the buyer's cap", async () => {
   // The SDK filters the over-cap option before building a transaction, so no RPC call is made.
-  const create = svmPaymentCreator(await generateKeyPairSigner(), checkTerms({ ...TERMS, maxAmount: '500' }));
+  const create = createSvmPaymentSigner(
+    await generateKeyPairSigner(),
+    parsePaymentTerms({ ...TERMS, maxAmount: '500' }),
+  );
   const option: PaymentRequirements = {
     scheme: 'exact',
     network: SOLANA_DEVNET,
@@ -215,27 +232,30 @@ test("the SDK's own spend controls are aligned to the buyer's cap", async () => 
 });
 
 test('terms: a trusted recipient is required; only supported networks; mainnet needs opt-in; u64 caps', () => {
-  // A JavaScript caller can omit payTo; the runtime check must refuse it.
+  // A JavaScript caller can omit the recipient; the runtime check must refuse it.
   const withoutRecipient = { network: TERMS.network, asset: TERMS.asset, maxAmount: TERMS.maxAmount };
-  assert.throws(() => checkTerms(withoutRecipient as PaymentTerms), /payTo/);
-  assert.throws(() => checkTerms({ ...TERMS, network: SOLANA_MAINNET }), /allowMainnet/);
-  assert.equal(checkTerms({ ...TERMS, network: SOLANA_MAINNET, allowMainnet: true }).network, SOLANA_MAINNET);
+  assert.throws(() => parsePaymentTerms(withoutRecipient as PaymentTerms), /expectedRecipient/);
+  assert.throws(() => parsePaymentTerms({ ...TERMS, network: SOLANA_MAINNET }), /allowMainnet/);
+  assert.equal(
+    parsePaymentTerms({ ...TERMS, network: SOLANA_MAINNET, allowMainnet: true }).network,
+    SOLANA_MAINNET,
+  );
   for (const network of [
     'eip155:8453',
     'solana:4uhcVJyU9pJkvQyS88uRDiswHXSCkY3z',
     'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa',
   ])
-    assert.throws(() => checkTerms({ ...TERMS, network }), TypeError);
+    assert.throws(() => parsePaymentTerms({ ...TERMS, network }), TypeError);
   for (const maxAmount of ['0', '1.5', '1e3', '-1', (U64_MAX + 1n).toString()]) {
-    assert.throws(() => checkTerms({ ...TERMS, maxAmount }), Error, maxAmount);
+    assert.throws(() => parsePaymentTerms({ ...TERMS, maxAmount }), Error, maxAmount);
   }
-  assert.ok(Object.isFrozen(checkTerms(TERMS)));
+  assert.ok(Object.isFrozen(parsePaymentTerms(TERMS)));
 });
 
 test('terms outside what the buyer configured are never signed or sent', async () => {
   for (const terms of [
     { ...TERMS, maxAmount: '999' },
-    { ...TERMS, payTo: OTHER },
+    { ...TERMS, expectedRecipient: OTHER },
     { ...TERMS, asset: 'So11111111111111111111111111111111111111112' },
   ]) {
     const f = facilitator();
@@ -290,9 +310,47 @@ function scripted(...responses: (Response | Error)[]) {
 }
 const buy = (
   s: ReturnType<typeof scripted>,
-  create: CreatePayment = craftedCreator().create,
+  create: PaymentSigner = craftedCreator().create,
   terms = TERMS,
 ) => purchase('https://api.test/r', terms, BUYER.address, create, { fetch: s.fetch });
+
+test('official payment identifiers are answered; unsafe extension terms fail before signing', async () => {
+  const declaration = declarePaymentIdentifierExtension(true);
+  const paid = scripted(
+    challenge({ extensions: { [PAYMENT_IDENTIFIER]: declaration } }),
+    new Response('ok', { status: 200, headers: settledHeader }),
+  );
+  const result = await buy(paid);
+  assert.equal(result.status, 'settlement-reported');
+  assert.ok('paymentId' in result && result.paymentId);
+  const paymentHeader = new Headers(paid.requests[1]?.headers).get('PAYMENT-SIGNATURE');
+  assert.ok(paymentHeader);
+  const payload = decodePaymentSignatureHeader(paymentHeader);
+  assert.equal(extractPaymentIdentifier(payload), result.paymentId);
+  assert.deepEqual(declaration.info, { required: true }); // the server's object was not mutated
+
+  for (const [name, extensions, pattern] of [
+    ['unknown', { experimental: { info: {} } }, /unsupported x402 extension/],
+    ['malformed identifier', { [PAYMENT_IDENTIFIER]: { info: { required: 'yes' } } }, /malformed/],
+  ] as const) {
+    const call = scripted(challenge({ extensions }));
+    const refusal = await buy(call);
+    assert.equal(refusal.status, 'not-attempted', name);
+    assert.match('reason' in refusal ? refusal.reason : '', pattern, name);
+    assert.equal(call.requests.length, 1, `${name}: no payment was sent`);
+  }
+
+  for (const [name, extra, pattern] of [
+    ['multi-payee split', { ...REQUIREMENT.extra, splits: [{ recipient: OTHER, amount: '1' }] }, /splits/],
+    ['ATA creation', { ...REQUIREMENT.extra, ataCreationRequired: true }, /token account creation/],
+  ] as const) {
+    const call = scripted(challenge({ accepts: [{ ...REQUIREMENT, extra }] }));
+    const refusal = await buy(call);
+    assert.equal(refusal.status, 'not-attempted', name);
+    assert.match('reason' in refusal ? refusal.reason : '', pattern, name);
+    assert.equal(call.requests.length, 1, `${name}: no payment was sent`);
+  }
+});
 
 test('the signed transaction itself must be the validated payment', async () => {
   const cases: [string, Parameters<typeof craftedCreator>[0], RegExp][] = [
@@ -314,7 +372,7 @@ test('the signed transaction itself must be the validated payment', async () => 
     assert.match('reason' in r ? r.reason : '', pattern, name);
     assert.equal(s.requests.length, 1, `${name}: nothing sent`);
   }
-  const relabelled: CreatePayment = async (required) => ({
+  const relabelled: PaymentSigner = async (required) => ({
     ...(await craftedCreator().create(required)),
     accepted: { ...REQUIREMENT, amount: '999' },
   });
@@ -510,7 +568,7 @@ test('refusals, failed settlements and failed handlers against the real middlewa
 });
 
 test('option selection validates every field and picks the cheapest', () => {
-  const terms = checkTerms(TERMS);
+  const terms = parsePaymentTerms(TERMS);
   const required = (accepts: unknown[]): PaymentRequired => ({
     x402Version: 2,
     resource: { url: 'https://api.test/r' },
@@ -556,7 +614,7 @@ test('seller configuration is validated before serving', () => {
     network: SOLANA_DEVNET,
     asset: DEVNET_USDC,
     amount: '1000',
-    payTo: PAY_TO,
+    recipient: PAY_TO,
     description: 'x',
   };
   const f = facilitator().client;
@@ -571,7 +629,7 @@ test('seller configuration is validated before serving', () => {
     [{ amount: '0' }, /amount/],
     [{ amount: '1.5' }, /amount/],
     [{ asset: 'x' }, /asset/],
-    [{ payTo: '1'.repeat(31) }, /payTo/],
+    [{ recipient: '1'.repeat(31) }, /recipient/],
     [{ maxTimeoutSeconds: 0 }, /maxTimeoutSeconds/],
     [{ description: '' }, /description/],
   ] as const) {
@@ -591,55 +649,75 @@ test('settlement verification is bound to the transaction the buyer signed', asy
     mint: DEVNET_USDC,
     amount: 1000n,
   });
-  const balance = (owner: string, amount: string, mint: string = DEVNET_USDC) => ({
+  const balance = (owner: string, amount: string) => ({
     accountIndex: 1,
-    mint,
+    mint: DEVNET_USDC,
     owner,
     programId: TOKEN_PROGRAMS['spl-token'],
     uiTokenAmount: { amount, decimals: 6, uiAmount: null, uiAmountString: '0' },
   });
-  const meta = (o: { err?: unknown; received?: string; pre?: unknown; post?: unknown } = {}) => ({
+  const meta = (
+    o: { err?: unknown; received?: string; pre?: unknown; post?: unknown; inner?: unknown } = {},
+  ) => ({
     err: o.err ?? null,
     preTokenBalances: o.pre === undefined ? [balance(BUYER.address, '5000'), balance(PAY_TO, '0')] : o.pre,
     postTokenBalances:
       o.post === undefined ? [balance(BUYER.address, '4000'), balance(PAY_TO, o.received ?? '1000')] : o.post,
+    innerInstructions: o.inner ?? [],
+    loadedAddresses: { writable: [], readonly: [] },
   });
-  const rpcFor = (m: unknown, wire = tx.landed) =>
+  const rpcFor = (transactionMeta: unknown, wire = tx.landed) =>
     fakeRpc({
       getTransaction: () =>
-        m === null
+        transactionMeta === null
           ? null
-          : { slot: 5n, blockTime: null, meta: m, transaction: b64(Buffer.from(wire, 'base64')), version: 0 },
+          : {
+              slot: 5n,
+              blockTime: null,
+              meta: transactionMeta,
+              transaction: b64(Buffer.from(wire, 'base64')),
+              version: 0,
+            },
     });
-  const unbound = { payer: BUYER.address, payTo: PAY_TO, asset: DEVNET_USDC, amount: '1000' };
-  const expected = { ...unbound, signedTransaction: tx.buyerSigned };
+  const expected: SettlementExpectation = {
+    payer: BUYER.address,
+    recipient: PAY_TO,
+    asset: DEVNET_USDC,
+    amount: '1000',
+    signedTransaction: tx.buyerSigned,
+  };
   const failing = async (
-    m: unknown,
+    transactionMeta: unknown,
     pattern: RegExp,
     wire?: string,
-    sig = tx.signature,
-    exp: SettlementExpectation = expected,
+    signature = tx.signature,
+    expectation: SettlementExpectation = expected,
   ) => {
-    const r = await verifySettlement(rpcFor(m, wire), sig, exp);
-    assert.equal(r.verified, false, String(pattern));
-    assert.match(
-      r.checks
-        .filter((c) => !c.ok)
-        .map((c) => `${c.name}: ${c.detail}`)
-        .join('; '),
-      pattern,
-    );
+    const verification = await verifySettlement(rpcFor(transactionMeta, wire), signature, expectation);
+    assert.equal(verification.verified, false, String(pattern));
+    const failures = verification.checks
+      .filter((check) => !check.ok)
+      .map((check) => `${check.name}: ${check.detail}`);
+    assert.match(failures.join('; '), pattern);
   };
 
-  const ok = await verifySettlement(rpcFor(meta()), tx.signature, expected);
-  assert.deepEqual([ok.verified, ok.commitment], [true, 'finalized'], JSON.stringify(ok.checks));
+  const verified = await verifySettlement(rpcFor(meta()), tx.signature, expected);
+  assert.deepEqual(
+    [verified.verified, verified.commitment],
+    [true, 'finalized'],
+    JSON.stringify(verified.checks),
+  );
   await failing(null, /transaction found/);
   await failing(meta({ err: { InstructionError: [1, { Custom: 1n }] } }), /transaction succeeded/);
   await failing(meta({ received: '999' }), /recipient balance/);
   await failing(meta({ pre: null }), /token balance metadata/);
   await failing(meta({ post: [balance(BUYER.address, '4000')] }), /no balance entry for the recipient/);
 
-  // An unrelated transaction whose balance changes match is still rejected.
+  // Something ran through a cross-program invocation, for example a transfer hook.
+  const cpi = [{ index: 1, instructions: [{ programIdIndex: 0, accounts: [], data: '', stackHeight: 2 }] }];
+  await failing(meta({ inner: cpi }), /no cross-program invocations: 1 inner/);
+
+  // An unrelated transaction whose balance changes match is rejected on two grounds.
   const unrelated = await paymentTx({
     payer: BUYER,
     feePayer: FEE_PAYER,
@@ -654,16 +732,43 @@ test('settlement verification is bound to the transaction the buyer signed', asy
       },
     ],
   });
-  await failing(meta(), /single exact transfer: .*found 2/, unrelated.landed, unrelated.signature, unbound);
-  await failing(meta(), /is the transaction the buyer signed/, unrelated.landed, unrelated.signature, {
+  await failing(
+    meta(),
+    /is the transaction the buyer signed: message differs/,
+    unrelated.landed,
+    unrelated.signature,
+  );
+  await failing(meta(), /single exact transfer: .*found 2/, unrelated.landed, unrelated.signature, {
     ...expected,
-    signedTransaction: tx.buyerSigned,
+    signedTransaction: unrelated.buyerSigned,
   });
-  // Without the signed transaction the check falls back to the single-transfer rule alone.
-  assert.equal((await verifySettlement(rpcFor(meta()), tx.signature, unbound)).verified, true);
+
+  // Same message, but the buyer signature the caller holds is not the one that landed.
+  const tampered = Buffer.from(tx.buyerSigned, 'base64');
+  tampered[1 + 64] = (tampered[1 + 64] ?? 0) ^ 1; // first byte of signature slot 1, the buyer's
+  await failing(meta(), /buyer signature differs/, tx.landed, tx.signature, {
+    ...expected,
+    signedTransaction: tampered.toString('base64'),
+  });
+
   // The RPC must return the transaction the signature names.
   await failing(meta(), /signature identifies/, tx.landed, SIG);
 
+  // Settlement of a purchase cannot be claimed without the transaction the buyer signed.
+  const withoutSignedTransaction = {
+    payer: BUYER.address,
+    recipient: PAY_TO,
+    asset: DEVNET_USDC,
+    amount: '1000',
+  };
+  await assert.rejects(
+    verifySettlement(
+      rpcFor(meta()),
+      tx.signature,
+      withoutSignedTransaction as unknown as SettlementExpectation,
+    ),
+    TypeError,
+  );
   for (const bad of [{ amount: '0' }, { amount: '1.5' }, { payer: 'x' }, { asset: '1'.repeat(31) }]) {
     await assert.rejects(
       verifySettlement(rpcFor(meta()), tx.signature, { ...expected, ...bad }),

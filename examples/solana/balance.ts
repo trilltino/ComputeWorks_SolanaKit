@@ -1,6 +1,6 @@
 // npm run example:balance -- <ADDRESS>
 // SOL, SPL Token and Token-2022 balances on devnet, or on SOLANA_RPC_URL. No model, no wallet.
-import { createRpc, getSolBalance, getTokenBalances, safeErrorMessage } from '../../src/solana/index.ts';
+import { createRpc, getSolBalance, getTokenBalances, safeErrorMessage } from '../../solana/index.ts';
 
 const owner = process.argv[2];
 if (!owner) {

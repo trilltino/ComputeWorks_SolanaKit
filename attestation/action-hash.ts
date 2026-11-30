@@ -1,9 +1,10 @@
 // V3 action commitments of Solana Confidential Compute ("effective privilege",
 // domain "solana-confidential-compute:action:v1\0"). Ported from
 // solana-foundation/confidential-compute (Apache-2.0) at
-// 53e4e42dd4557013af2fb5781d652bb434f77550, sdks/typescript/src/index.ts (hashAction,
-// hashCompiledAction, computeCommitment). Must stay byte-identical to upstream: the
-// tests check upstream's vectors. Upstream rejects V1 and V2 digests, so they are omitted.
+// 53e4e42dd4557013af2fb5781d652bb434f77550: sdks/typescript/src/index.ts (hashAction,
+// computeCommitment) and crates/solana-confidential-compute-sdk/src/action.rs
+// (hash_compiled_action). Must stay byte-identical to upstream: the tests check upstream's
+// vectors. The older V1 and V2 digest formats are rejected upstream, so they are omitted.
 import { createHash } from 'node:crypto';
 import { address, getAddressEncoder, type Address } from '@solana/kit';
 import { isSignerIndex, isWritableIndex, messageProblem, type CompiledMessage } from '../solana/message.ts';
@@ -69,10 +70,10 @@ export function hashAction(
   accounts: readonly ActionAccount[],
   data: Uint8Array,
 ): Uint8Array {
-  const enc = getAddressEncoder();
-  const metas = accounts.flatMap((a) => [
-    new Uint8Array(enc.encode(a.address)),
-    Uint8Array.of(Number(a.isSigner), Number(a.isWritable)),
+  const encoder = getAddressEncoder();
+  const metas = accounts.flatMap((account) => [
+    new Uint8Array(encoder.encode(account.address)),
+    Uint8Array.of(Number(account.isSigner), Number(account.isWritable)),
   ]);
   return sha256(
     ACTION_COMMITMENT_DOMAIN,
@@ -97,34 +98,35 @@ export function computeCommitment(
 }
 
 /**
- * Upstream hashCompiledAction: the action hash of instruction `consumerIndex` with the
- * runtime's effective privileges. A requested write survives only if the account is
- * not a program id in this message (unless the upgradeable loader is present), and a
- * write to a reserved account is an error. Legacy and v0 messages without lookup tables only.
+ * The action hash of instruction `consumerIndex` with the runtime's effective
+ * privileges, as upstream's hash_compiled_action
+ * (crates/solana-confidential-compute-sdk/src/action.rs) defines it for any versioned
+ * message: legacy, v0 and v1. A requested write survives only if the account is not a
+ * program id in this message (unless the upgradeable loader is present), and a write to
+ * a reserved account is an error. Messages with address lookup tables are refused, as
+ * upstream and its signing sidecar refuse them: loaded identities are not in the message.
  */
 export function hashCompiledAction(message: CompiledMessage, consumerIndex: number): Uint8Array {
-  if (message.version === 1) {
-    throw new Error('unsupported: upstream defines this digest for legacy and v0 messages only');
-  }
   if (message.lookupAccountCount > 0) throw new Error('unsupported: unresolved address lookup tables');
   const problem = messageProblem(message);
   if (problem || message.staticAccounts.length > 256) {
     throw new Error(`malformed message${problem ? `: ${problem}` : ''}`);
   }
-  const keys = message.staticAccounts;
-  const ixs = message.instructions;
-  const ix = Number.isInteger(consumerIndex) ? ixs[consumerIndex] : undefined;
-  if (!ix) throw new Error('invalid consumer index');
-  const upgradeable = keys.includes(UPGRADEABLE_LOADER);
-  const accounts = ix.accountIndices.map((i): ActionAccount => {
-    const key = keys[i] as Address;
-    const requested = isWritableIndex(message, i);
-    if (requested && RESERVED.has(key)) throw new Error('writable reserved account');
+  const accountKeys = message.staticAccounts;
+  const instructions = message.instructions;
+  const consumer = Number.isInteger(consumerIndex) ? instructions[consumerIndex] : undefined;
+  if (!consumer) throw new Error('invalid consumer index');
+  const upgradeableLoaderPresent = accountKeys.includes(UPGRADEABLE_LOADER);
+  const accounts = consumer.accountIndices.map((index): ActionAccount => {
+    const key = accountKeys[index] as Address;
+    const requestedWritable = isWritableIndex(message, index);
+    if (requestedWritable && RESERVED.has(key)) throw new Error('writable reserved account');
+    const calledAsProgram = instructions.some((instruction) => instruction.programIndex === index);
     return {
       address: key,
-      isSigner: isSignerIndex(message, i),
-      isWritable: requested && (upgradeable || !ixs.some((o) => o.programIndex === i)),
+      isSigner: isSignerIndex(message, index),
+      isWritable: requestedWritable && (upgradeableLoaderPresent || !calledAsProgram),
     };
   });
-  return hashAction(new Uint8Array(), accounts, ix.data);
+  return hashAction(new Uint8Array(), accounts, consumer.data);
 }

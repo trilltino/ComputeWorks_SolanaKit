@@ -2,7 +2,7 @@
 // Ordinary Ed25519 signing with a fresh development key: sign exact bytes, verify, then
 // show that a changed message and a different key both fail. No network. This is plain
 // cryptography, not hardware attestation: it says nothing about where the key lives.
-import { generateDevKey, signMessage, verifyMessage } from '../../src/solana/index.ts';
+import { generateDevKey, signMessage, verifyMessage } from '../../solana/index.ts';
 
 const key = await generateDevKey();
 const other = await generateDevKey();

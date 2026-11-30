@@ -3,11 +3,11 @@
 // Prices are exact integers with a decimal exponent; nothing is converted to floats.
 import { address, getProgramDerivedAddress } from '@solana/kit';
 import {
-  accountData,
-  deadline,
+  decodeAccountData,
+  deadlineSignal,
   formatUnits,
-  hex,
-  readClock,
+  toHex,
+  decodeClock,
   CLOCK_SYSVAR,
   type ClockSnapshot,
   type ReadOptions,
@@ -32,12 +32,13 @@ const isKnownFeed = (name: string): name is KnownFeed => Object.hasOwn(PYTH_FEED
 const PRICE_UPDATE_V2 = Uint8Array.from([34, 241, 35, 99, 157, 126, 244, 205]);
 const PRICE_UPDATE_V2_SIZE = 134;
 /**
- * Exponents outside this range are refused before any scaling. Pyth does not publish
- * a bound; live feeds use small negative exponents (SOL/USD: -8). The bound keeps an
- * untrusted account from forcing a huge `10n ** exponent`.
+ * This kit's supported exponent range, not a protocol limit: Pyth publishes no bound,
+ * and live feeds use small negative exponents (SOL/USD: -8). Exponents outside it are
+ * refused before any scaling, so an untrusted account cannot force a huge `10n ** exponent`
+ * or an enormous decimal string.
  */
-const MIN_EXPONENT = -32;
-const MAX_EXPONENT = 32;
+const MIN_SUPPORTED_EXPONENT = -32;
+const MAX_SUPPORTED_EXPONENT = 32;
 const MAX_UNIX_SECONDS = 253_402_300_799n; // 9999-12-31, the last date toISOString() can print in four digits
 
 export interface PythPriceUpdate {
@@ -52,23 +53,23 @@ export interface PythPriceUpdate {
 
 /** PriceUpdateV2: discriminator, write_authority, verification_level (Borsh enum), price message, posted_slot. */
 export function decodePriceUpdateV2(data: Uint8Array): PythPriceUpdate {
-  if (data.length !== PRICE_UPDATE_V2_SIZE || !PRICE_UPDATE_V2.every((b, i) => data[i] === b)) {
+  if (data.length !== PRICE_UPDATE_V2_SIZE || !PRICE_UPDATE_V2.every((byte, i) => data[i] === byte)) {
     throw new Error('Not a Pyth PriceUpdateV2 account');
   }
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const level = data[40];
   if (level !== 0 && level !== 1) throw new Error('Unknown Pyth verification level');
   // The price message follows the enum: 1 byte for Full, 2 for Partial (which carries num_signatures).
-  const m = level === 1 ? 41 : 42;
+  const start = level === 1 ? 41 : 42;
   return {
-    feedId: hex(data.subarray(m, m + 32)),
+    feedId: toHex(data.subarray(start, start + 32)),
     verificationLevel: level === 1 ? 'full' : 'partial',
-    price: view.getBigInt64(m + 32, true),
-    confidence: view.getBigUint64(m + 40, true),
-    exponent: view.getInt32(m + 48, true),
-    publishTime: view.getBigInt64(m + 52, true),
-    // m + 60 prev_publish_time, m + 68 ema_price, m + 76 ema_conf
-    postedSlot: view.getBigUint64(m + 84, true),
+    price: view.getBigInt64(start + 32, true),
+    confidence: view.getBigUint64(start + 40, true),
+    exponent: view.getInt32(start + 48, true),
+    publishTime: view.getBigInt64(start + 52, true),
+    // start + 60 prev_publish_time, start + 68 ema_price, start + 76 ema_conf
+    postedSlot: view.getBigUint64(start + 84, true),
   };
 }
 
@@ -130,11 +131,11 @@ export interface OracleOptions extends ReadOptions {
 }
 
 function seconds(value: number | undefined, fallback: number, label: string): bigint {
-  const v = value ?? fallback;
-  if (!Number.isSafeInteger(v) || v < 0 || v > 31_536_000) {
+  const resolved = value ?? fallback;
+  if (!Number.isSafeInteger(resolved) || resolved < 0 || resolved > 31_536_000) {
     throw new RangeError(`${label} must be an integer number of seconds from 0 to 31536000`);
   }
-  return BigInt(v);
+  return BigInt(resolved);
 }
 
 /**
@@ -145,28 +146,30 @@ function seconds(value: number | undefined, fallback: number, label: string): bi
 export async function getOraclePrice(
   rpc: SolanaRpc,
   feed: unknown,
-  opts: OracleOptions = {},
+  options: OracleOptions = {},
 ): Promise<OraclePrice> {
   const feedId = parseFeedId(feed);
-  const maxAge = seconds(opts.maxAgeSeconds, 60, 'maxAgeSeconds');
-  const maxFuture = seconds(opts.maxFutureSeconds, 60, 'maxFutureSeconds');
-  const account = await pythFeedAddress(feedId, opts.shard ?? 0);
+  const maxAge = seconds(options.maxAgeSeconds, 60, 'maxAgeSeconds');
+  const maxFuture = seconds(options.maxFutureSeconds, 60, 'maxFutureSeconds');
+  const account = await pythFeedAddress(feedId, options.shard ?? 0);
   const { context, value } = await rpc
     .getMultipleAccounts([account, CLOCK_SYSVAR], {
       encoding: 'base64',
-      commitment: opts.commitment ?? 'confirmed',
+      commitment: options.commitment ?? 'confirmed',
     })
-    .send({ abortSignal: deadline(opts) });
+    .send({ abortSignal: deadlineSignal(options) });
   const [priceAccount, clockAccount] = value;
-  const clock = readClock(
-    clockAccount ? { owner: clockAccount.owner, data: accountData(clockAccount.data, 'Clock data') } : null,
+  const clock = decodeClock(
+    clockAccount
+      ? { owner: clockAccount.owner, data: decodeAccountData(clockAccount.data, 'Clock data') }
+      : null,
   );
   if (!priceAccount) throw new Error(`No Pyth push-feed account ${account} for this feed on this cluster`);
   if (priceAccount.owner !== PYTH_RECEIVER_PROGRAM) {
     throw new Error('Price account is not owned by the Pyth receiver program');
   }
-  const update = decodePriceUpdateV2(accountData(priceAccount.data, 'price account data'));
-  checkUpdate(update, feedId, clock, context.slot, opts.requirePositivePrice ?? true);
+  const update = decodePriceUpdateV2(decodeAccountData(priceAccount.data, 'price account data'));
+  checkUpdate(update, feedId, clock, context.slot, options.requirePositivePrice ?? true);
 
   const age = clock.unixTimestamp - update.publishTime;
   if (age > maxAge) throw new StalePriceError(`Price is ${age}s old (limit ${maxAge}s)`);
@@ -204,8 +207,10 @@ function checkUpdate(
 ): void {
   if (update.feedId !== feedId) throw new Error('Price account holds a different feed');
   if (update.verificationLevel !== 'full') throw new Error('Price update is only partially verified');
-  if (update.exponent < MIN_EXPONENT || update.exponent > MAX_EXPONENT) {
-    throw new Error(`Price exponent ${update.exponent} is outside ${MIN_EXPONENT}..${MAX_EXPONENT}`);
+  if (update.exponent < MIN_SUPPORTED_EXPONENT || update.exponent > MAX_SUPPORTED_EXPONENT) {
+    throw new Error(
+      `Price exponent ${update.exponent} is outside this kit's supported range ${MIN_SUPPORTED_EXPONENT}..${MAX_SUPPORTED_EXPONENT}`,
+    );
   }
   if (requirePositive && update.price <= 0n) throw new Error('Price is not positive');
   if (update.publishTime <= 0n || update.publishTime > MAX_UNIX_SECONDS) {

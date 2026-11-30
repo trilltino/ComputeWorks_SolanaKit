@@ -6,7 +6,7 @@ import {
   getTokenPrice,
   parseFeedId,
   safeErrorMessage,
-} from '../../src/solana/index.ts';
+} from '../../solana/index.ts';
 
 const input = process.argv[2];
 if (!input) {

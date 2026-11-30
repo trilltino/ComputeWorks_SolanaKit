@@ -1,9 +1,9 @@
-// Offline: validation, balances and prices. RPC and HTTP are faked; no network.
+// Offline: validation, balances, prices and RPC retries. RPC and HTTP are faked or served on 127.0.0.1.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { address } from '@solana/kit';
-import { getSolBalance, getTokenBalances, TOKEN_PROGRAMS } from '../src/solana/balances.ts';
-import { getTokenPrice, JUPITER_PRICE_URL } from '../src/solana/jupiter.ts';
+import { getSolBalance, getTokenBalances, TOKEN_PROGRAMS } from '../solana/balances.ts';
+import { getTokenPrice, JUPITER_PRICE_URL } from '../solana/jupiter.ts';
 import {
   decodePriceUpdateV2,
   getOraclePrice,
@@ -11,22 +11,22 @@ import {
   PYTH_FEEDS,
   PYTH_RECEIVER_PROGRAM,
   StalePriceError,
-} from '../src/solana/pyth.ts';
+} from '../solana/pyth.ts';
 import {
-  accountData,
+  decodeAccountData,
   createRpc,
   decodeBase64,
-  deadline,
+  deadlineSignal,
   formatUnits,
   getClusterNetwork,
   parseAddress,
   parseAmount,
-  readClock,
+  decodeClock,
   safeErrorMessage,
   SOLANA_NETWORKS,
   U64_MAX,
-} from '../src/solana/rpc.ts';
-import { account, clockBytes, delay, fakeRpc, SYSVAR, type Call } from './helpers.ts';
+} from '../solana/rpc.ts';
+import { account, clockBytes, delay, fakeRpc, rpcServer, SYSVAR, type Call } from './helpers.ts';
 
 const WALLET = 'CKPKJWNdJEqa81x7CkZ14BVPiY6y16Sxs7owznqtWYp5';
 const MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
@@ -91,19 +91,19 @@ test('base64 decoding is strict and canonical', () => {
   for (const bad of ['AQI', 'AQ*D', 'AQID====', 'A QID', 'QR==', 42]) {
     assert.throws(() => decodeBase64(bad), TypeError, String(bad));
   }
-  assert.throws(() => accountData(['AQID', 'base58']), TypeError);
-  assert.throws(() => accountData('AQID'), TypeError);
+  assert.throws(() => decodeAccountData(['AQID', 'base58']), TypeError);
+  assert.throws(() => decodeAccountData('AQID'), TypeError);
 });
 
 test('Clock sysvar: owner and exact size are checked', () => {
-  assert.deepEqual(readClock({ owner: address(SYSVAR), data: clockBytes(9n, 99n) }), {
+  assert.deepEqual(decodeClock({ owner: address(SYSVAR), data: clockBytes(9n, 99n) }), {
     slot: 9n,
     unixTimestamp: 99n,
   });
-  assert.throws(() => readClock({ owner: address(WALLET), data: clockBytes(9n, 99n) }), /malformed/);
-  assert.throws(() => readClock({ owner: address(SYSVAR), data: new Uint8Array(39) }), /malformed/);
-  assert.throws(() => readClock({ owner: address(SYSVAR), data: new Uint8Array(48) }), /malformed/);
-  assert.throws(() => readClock(null), /no Clock/);
+  assert.throws(() => decodeClock({ owner: address(WALLET), data: clockBytes(9n, 99n) }), /malformed/);
+  assert.throws(() => decodeClock({ owner: address(SYSVAR), data: new Uint8Array(39) }), /malformed/);
+  assert.throws(() => decodeClock({ owner: address(SYSVAR), data: new Uint8Array(48) }), /malformed/);
+  assert.throws(() => decodeClock(null), /no Clock/);
 });
 
 test('configuration: RPC URLs and timeouts are validated without echoing secrets', async () => {
@@ -121,7 +121,7 @@ test('configuration: RPC URLs and timeouts are validated without echoing secrets
     );
   }
   for (const timeoutMs of [0, -1, 1.5, NaN, Infinity, 600_001]) {
-    assert.throws(() => deadline({ timeoutMs }), RangeError);
+    assert.throws(() => deadlineSignal({ timeoutMs }), RangeError);
   }
   assert.equal(
     safeErrorMessage(new Error('failed https://rpc.example.com/?api-key=SECRET and wss://x.test/k')),
@@ -133,6 +133,59 @@ test('configuration: RPC URLs and timeouts are validated without echoing secrets
     ),
     SOLANA_NETWORKS.devnet,
   );
+});
+
+test('error messages drop URLs, bearer tokens and key=value secrets; RPC errors become their status', async () => {
+  const leaky = new Error(
+    'denied: Authorization: Bearer abc.def-ghi api_key=SECRET1 token: "SECRET2" at https://x.test/?k=SECRET3',
+  );
+  const message = safeErrorMessage(leaky);
+  assert.ok(!/SECRET|abc\.def/.test(message), message);
+  assert.equal(safeErrorMessage('x'.repeat(400)).length, 301);
+  const server = await rpcServer({}, () => ({ status: 401 }));
+  try {
+    const failure = await getSolBalance(createRpc(server.url), WALLET).catch((error: unknown) => error);
+    assert.equal(safeErrorMessage(failure), 'RPC request failed with HTTP 401');
+  } finally {
+    await server.close();
+  }
+});
+
+test('read-only RPC calls retry 429 with Retry-After; sendTransaction is never retried', async () => {
+  const attempts: Record<string, number> = {};
+  const server = await rpcServer(
+    { getBalance: () => ({ context: { slot: 1 }, value: 5 }), sendTransaction: () => 'never reached' },
+    (method) => {
+      attempts[method] = (attempts[method] ?? 0) + 1;
+      const stillLimited = method === 'sendTransaction' || (attempts[method] ?? 0) <= 2;
+      return stillLimited ? { status: 429, headers: { 'retry-after': '0' } } : undefined;
+    },
+  );
+  try {
+    const rpc = createRpc(server.url);
+    assert.equal((await getSolBalance(rpc, WALLET)).lamports, '5');
+    assert.equal(attempts.getBalance, 3);
+    // A broadcast is not idempotent from the caller's point of view: one attempt only.
+    const wire = 'AQ==' as Parameters<typeof rpc.sendTransaction>[0];
+    await assert.rejects(rpc.sendTransaction(wire, { encoding: 'base64' }).send(), /429/);
+    assert.equal(attempts.sendTransaction, 1);
+  } finally {
+    await server.close();
+  }
+});
+
+test('retries are bounded: three attempts, then the error', async () => {
+  let attempts = 0;
+  const server = await rpcServer({}, () => {
+    attempts++;
+    return { status: 503, headers: { 'retry-after': '0' } };
+  });
+  try {
+    await assert.rejects(getSolBalance(createRpc(server.url), WALLET), /503/);
+    assert.equal(attempts, 3);
+  } finally {
+    await server.close();
+  }
 });
 
 test('callers can cancel operations', async () => {

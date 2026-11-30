@@ -3,27 +3,32 @@
 // and reports three separate results:
 //   RECORD INSPECTED                  the record exists and is structurally sound
 //   ACTIVE RECORD                     ...and is neither revoked nor expired
-//   TRUSTED ACTIVE IDENTITY VERIFIED  ...and matches EXPECTED_PLATFORM and EXPECTED_MEASUREMENT,
-//                                     which you set from a source you trust, never from the workload
-// Optional: VERIFIER_PROGRAM_ID (also becomes the trusted verifier), SOLANA_RPC_URL.
+//   TRUSTED ACTIVE IDENTITY VERIFIED  ...and matches ATTESTATION_EXPECTED_PLATFORM and
+//                                     ATTESTATION_EXPECTED_MEASUREMENT, which you set from a
+//                                     source you trust, never from the workload
+// Optional: ATTESTATION_VERIFIER_PROGRAM_ID (also becomes the trusted verifier), SOLANA_RPC_URL.
 import {
   inspectSignerRecord,
   verifyTrustedSigner,
   PLATFORMS,
   VERIFIER_PROGRAM_ID,
-} from '../../src/attestation/index.ts';
-import { createRpc, parseAddress, safeErrorMessage } from '../../src/solana/index.ts';
+} from '../../attestation/index.ts';
+import { createRpc, parseAddress, safeErrorMessage } from '../../solana/index.ts';
 
 async function main(signer: string) {
-  const programId = process.env.VERIFIER_PROGRAM_ID
-    ? parseAddress(process.env.VERIFIER_PROGRAM_ID, 'VERIFIER_PROGRAM_ID')
+  const configuredVerifier = process.env.ATTESTATION_VERIFIER_PROGRAM_ID;
+  const verifierProgramId = configuredVerifier
+    ? parseAddress(configuredVerifier, 'ATTESTATION_VERIFIER_PROGRAM_ID')
     : VERIFIER_PROGRAM_ID;
-  const inspection = await inspectSignerRecord(createRpc(process.env.SOLANA_RPC_URL), signer, { programId });
+  const inspection = await inspectSignerRecord(createRpc(process.env.SOLANA_RPC_URL), signer, {
+    verifierProgramId,
+  });
   const { record, state, clock } = inspection;
-  console.log(
-    `Record ${inspection.recordAddress} (program ${programId}), finalized slot ${inspection.contextSlot}, cluster time ${clock.unixTimestamp}`,
-  );
-  for (const c of inspection.checks) console.log(`  ${c.ok ? 'ok  ' : 'FAIL'} ${c.name}: ${c.detail}`);
+
+  console.log(`Record ${inspection.recordAddress} (verifier ${verifierProgramId})`);
+  console.log(`Finalized slot ${inspection.contextSlot}, cluster time ${clock.unixTimestamp}`);
+  for (const check of inspection.checks)
+    console.log(`  ${check.ok ? 'ok  ' : 'FAIL'} ${check.name}: ${check.detail}`);
   if (record) {
     console.log(
       `  platform ${record.platform} (${PLATFORMS[record.platform] ?? 'unknown'}), measurement ${record.measurement}`,
@@ -32,23 +37,27 @@ async function main(signer: string) {
       `  registered slot ${record.registeredSlot}, expires slot ${record.expiresSlot}, expires unix ${record.expiresUnix}`,
     );
   }
-  const inspected = inspection.checks.every((c) => c.ok);
+
+  const inspected = inspection.checks.every((check) => check.ok);
   console.log(`RECORD INSPECTED: ${inspected ? 'yes' : 'no (see failures above)'}`);
   const active = inspected && state?.active === true;
-  console.log(
-    `ACTIVE RECORD: ${active ? 'yes' : state?.revoked ? 'no (revoked)' : state ? 'no (expired)' : 'no'}`,
-  );
+  let activeDetail = 'no';
+  if (active) activeDetail = 'yes';
+  else if (state?.revoked) activeDetail = 'no (revoked)';
+  else if (state) activeDetail = 'no (expired)';
+  console.log(`ACTIVE RECORD: ${activeDetail}`);
 
-  const platform = process.env.EXPECTED_PLATFORM;
-  const measurement = process.env.EXPECTED_MEASUREMENT;
+  const platform = process.env.ATTESTATION_EXPECTED_PLATFORM;
+  const measurement = process.env.ATTESTATION_EXPECTED_MEASUREMENT;
   if (!platform || !measurement) {
+    console.log('TRUSTED ACTIVE IDENTITY VERIFIED: not evaluated');
     console.log(
-      'TRUSTED ACTIVE IDENTITY VERIFIED: not evaluated (set EXPECTED_PLATFORM and EXPECTED_MEASUREMENT from a trusted source)',
+      '  (set ATTESTATION_EXPECTED_PLATFORM and ATTESTATION_EXPECTED_MEASUREMENT from a trusted source)',
     );
   } else {
-    const trust = await verifyTrustedSigner(inspection, { platform, measurement, programId });
+    const trust = await verifyTrustedSigner(inspection, { platform, measurement, verifierProgramId });
     console.log(`TRUSTED ACTIVE IDENTITY VERIFIED: ${trust.verified ? 'yes' : 'no'}`);
-    for (const f of trust.failures) console.log(`  - ${f}`);
+    for (const failure of trust.failures) console.log(`  - ${failure}`);
     if (!trust.verified) process.exitCode = 1;
   }
   console.log('None of these shows the key is still in the enclave or that it performed any action.');

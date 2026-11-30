@@ -2,7 +2,7 @@
 // solana-agent-tools balances (MIT); rewritten for Solana Kit.
 import { address } from '@solana/kit';
 import {
-  deadline,
+  deadlineSignal,
   formatUnits,
   isRecord,
   parseAddress,
@@ -27,12 +27,12 @@ export interface SolBalance {
 export async function getSolBalance(
   rpc: SolanaRpc,
   owner: unknown,
-  opts: ReadOptions = {},
+  options: ReadOptions = {},
 ): Promise<SolBalance> {
   const wallet = parseAddress(owner);
   const { context, value } = await rpc
-    .getBalance(wallet, { commitment: opts.commitment ?? 'confirmed' })
-    .send({ abortSignal: deadline(opts) });
+    .getBalance(wallet, { commitment: options.commitment ?? 'confirmed' })
+    .send({ abortSignal: deadlineSignal(options) });
   return {
     address: wallet,
     lamports: value.toString(),
@@ -113,18 +113,18 @@ function parseTokenAccount(entry: unknown, program: TokenProgramName, owner: str
 export async function getTokenBalances(
   rpc: SolanaRpc,
   owner: unknown,
-  opts: ReadOptions = {},
+  options: ReadOptions = {},
 ): Promise<TokenBalances> {
   const wallet = parseAddress(owner, 'owner');
   const failed = new AbortController();
-  const abortSignal = AbortSignal.any([deadline(opts), failed.signal]);
+  const abortSignal = AbortSignal.any([deadlineSignal(options), failed.signal]);
   const programs = Object.keys(TOKEN_PROGRAMS) as TokenProgramName[];
   const query = async (program: TokenProgramName) => {
     const { context, value } = await rpc
       .getTokenAccountsByOwner(
         wallet,
         { programId: TOKEN_PROGRAMS[program] },
-        { encoding: 'jsonParsed', commitment: opts.commitment ?? 'confirmed' },
+        { encoding: 'jsonParsed', commitment: options.commitment ?? 'confirmed' },
       )
       .send({ abortSignal });
     const accounts = (value as unknown[]).map((entry) => parseTokenAccount(entry, program, wallet));

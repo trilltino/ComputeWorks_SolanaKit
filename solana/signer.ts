@@ -32,8 +32,8 @@ import {
 } from '@solana/kit';
 import { getTransferSolInstruction } from '@solana-program/system';
 import {
-  bigintJson,
-  deadline,
+  jsonBigintReplacer,
+  deadlineSignal,
   getClusterNetwork,
   parseAddress,
   parseAmount,
@@ -97,21 +97,21 @@ export async function buildSolTransfer(
   from: TransactionSigner,
   to: unknown,
   lamports: bigint | string,
-  opts: CallOptions = {},
+  options: CallOptions = {},
 ) {
   const amount = parseAmount(lamports, 'lamports', { positive: true });
   const destination = parseAddress(to, 'recipient');
   const { value: blockhash } = await rpc
     .getLatestBlockhash({ commitment: 'confirmed' })
-    .send({ abortSignal: deadline(opts) });
+    .send({ abortSignal: deadlineSignal(options) });
   return pipe(
     createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayerSigner(from, m),
-    (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
-    (m) =>
+    (message) => setTransactionMessageFeePayerSigner(from, message),
+    (message) => setTransactionMessageLifetimeUsingBlockhash(blockhash, message),
+    (message) =>
       appendTransactionMessageInstruction(
         getTransferSolInstruction({ source: from, destination, amount }),
-        m,
+        message,
       ),
   );
 }
@@ -145,11 +145,11 @@ export async function signTransaction(message: SignableBlockhashMessage): Promis
 export async function submitTransaction(
   rpc: SolanaRpc,
   signed: SignedTransaction,
-  opts: CallOptions & { allowMainnet?: boolean } = {},
+  options: CallOptions & { allowMainnet?: boolean } = {},
 ): Promise<Signature> {
-  const abortSignal = deadline(opts);
+  const abortSignal = deadlineSignal(options);
   if (
-    !opts.allowMainnet &&
+    !options.allowMainnet &&
     (await getClusterNetwork(rpc, { signal: abortSignal })) === SOLANA_NETWORKS.mainnet
   ) {
     throw new Error('Refusing to submit to mainnet without allowMainnet: true');
@@ -178,12 +178,12 @@ export type Confirmation =
 export async function confirmTransaction(
   rpc: SolanaRpc,
   signed: Pick<SignedTransaction, 'signature' | 'lastValidBlockHeight'>,
-  opts: CallOptions & { commitment?: 'confirmed' | 'finalized'; pollIntervalMs?: number } = {},
+  options: CallOptions & { commitment?: 'confirmed' | 'finalized'; pollIntervalMs?: number } = {},
 ): Promise<Confirmation> {
-  const target = opts.commitment ?? 'confirmed';
-  const abortSignal = deadline({
-    timeoutMs: opts.timeoutMs ?? 90_000,
-    ...(opts.signal ? { signal: opts.signal } : {}),
+  const target = options.commitment ?? 'confirmed';
+  const abortSignal = deadlineSignal({
+    timeoutMs: options.timeoutMs ?? 90_000,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
   try {
     for (;;) {
@@ -201,7 +201,7 @@ export async function confirmTransaction(
           return {
             status: 'failed',
             slot: status.slot.toString(),
-            error: JSON.stringify(status.err, bigintJson),
+            error: JSON.stringify(status.err, jsonBigintReplacer),
           };
         }
         if (status.confirmationStatus === 'finalized') {
@@ -213,7 +213,7 @@ export async function confirmTransaction(
       } else if (finalizedHeight > signed.lastValidBlockHeight) {
         return { status: 'expired' };
       }
-      await sleep(opts.pollIntervalMs ?? 1000, undefined, { signal: abortSignal });
+      await sleep(options.pollIntervalMs ?? 1000, undefined, { signal: abortSignal });
     }
   } catch (error) {
     if (abortSignal.aborted) {

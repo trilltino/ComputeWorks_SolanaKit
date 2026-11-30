@@ -1,12 +1,12 @@
-// npm run example:tools -- "<question>"
-// Model tool calling with the OpenAI Chat Completions API, or any OpenAI-compatible
-// server (for example a local model) through OPENAI_BASE_URL. The model runs off-chain
-// and proposes calls; this process validates and runs them through the registry in tools.ts.
+// npm run starter -- "<question>"
+// The starter: a model answers questions with the read-only Solana tools. The model runs
+// off-chain and only proposes tool calls; this process validates and runs them through
+// the registry in tools/. Your harness decides which tools exist and who may use them.
 //
-// Another provider: replace the create() call. Claude's Messages API returns tool_use
-// blocks (name, input) and takes tool_result blocks back; Gemini returns functionCall
-// parts. Pass each name and JSON.stringify(input) to runTool. toolDefinitions() gives
-// provider-neutral JSON Schemas.
+// Uses the OpenAI Chat Completions API, or any OpenAI-compatible server (for example a
+// local model) through OPENAI_BASE_URL. For Claude or Gemini, replace the create() call:
+// Claude returns tool_use blocks (name, input) and takes tool_result blocks back; Gemini
+// returns functionCall parts. Pass each name and JSON.stringify(input) to runTool.
 import { pathToFileURL } from 'node:url';
 import OpenAI from 'openai';
 import type {
@@ -14,16 +14,9 @@ import type {
   ChatCompletionCreateParamsNonStreaming,
   ChatCompletionMessageParam,
 } from 'openai/resources/chat/completions';
-import { checkHttpUrl, createRpc, safeErrorMessage } from '../../src/solana/index.ts';
-import {
-  createRegistry,
-  runTool,
-  toolDefinitions,
-  READ_ONLY_TOOLS,
-  type ToolContext,
-  type ToolRegistry,
-  type ToolResult,
-} from './tools.ts';
+import { createRpc, parseHttpUrl, safeErrorMessage } from '../../solana/index.ts';
+import { createRegistry, runTool, type ToolRegistry, type ToolResult } from '../../tools/index.ts';
+import { READ_ONLY_SOLANA_TOOLS, type SolanaToolContext } from '../../tools/solana.ts';
 
 export const LIMITS = Object.freeze({
   /** HTTP requests to the model, exactly: SDK retries are disabled. The last one may not call tools. */
@@ -49,17 +42,21 @@ export interface ChatClient {
   };
 }
 
-export async function runToolLoop(
+export async function runToolLoop<Context>(
   client: ChatClient,
   model: string,
   question: string,
-  registry: ToolRegistry,
-  ctx: ToolContext,
+  registry: ToolRegistry<Context>,
+  context: Context & { signal?: AbortSignal },
   log: (line: string) => void = () => {},
 ): Promise<string> {
-  const tools = toolDefinitions(registry).map((d) => ({
+  const tools = registry.definitions.map((definition) => ({
     type: 'function' as const,
-    function: { name: d.name, description: d.description, parameters: d.inputSchema },
+    function: {
+      name: definition.name,
+      description: definition.description,
+      parameters: { ...definition.inputSchema },
+    },
   }));
   const messages: ChatCompletionMessageParam[] = [
     {
@@ -80,7 +77,11 @@ export async function runToolLoop(
         tool_choice: last ? 'none' : 'auto',
         max_completion_tokens: LIMITS.maxCompletionTokens,
       },
-      { ...(ctx.signal ? { signal: ctx.signal } : {}), timeout: LIMITS.requestTimeoutMs, maxRetries: 0 },
+      {
+        ...(context.signal ? { signal: context.signal } : {}),
+        timeout: LIMITS.requestTimeoutMs,
+        maxRetries: 0,
+      },
     );
     const reply = Array.isArray(response?.choices) ? response.choices[0]?.message : undefined;
     if (!reply || typeof reply !== 'object') throw new Error('model returned no message');
@@ -88,16 +89,17 @@ export async function runToolLoop(
     if (calls.length === 0) return typeof reply.content === 'string' ? reply.content : '';
     // tool_choice 'none' forbids this; a server that ignores it gets no tool results.
     if (last) throw new Error('model requested tools on the final allowed request');
+
     messages.push(reply);
-    for (const [i, call] of calls.entries()) {
+    for (const [index, call] of calls.entries()) {
       const label = call.type === 'function' ? call.function.name.slice(0, 64) : call.type;
-      const refused = refusal(call.type, i, executed);
+      const refused = refusal(call.type, index, executed);
       let result: ToolResult;
       if (refused !== null || call.type !== 'function') {
         result = { ok: false, error: refused ?? 'only function tools are supported' };
       } else {
         executed++;
-        result = await runTool(registry, call.function.name, call.function.arguments, ctx);
+        result = await runTool(registry, call.function.name, call.function.arguments, context);
       }
       log(`tool ${label}: ${result.ok ? 'ok' : `error: ${result.error}`}`);
       messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
@@ -130,22 +132,22 @@ async function main() {
   }
   if (!question || question.length > LIMITS.maxQuestionLength) {
     throw new Error(
-      `Usage: npm run example:tools -- "<question of at most ${LIMITS.maxQuestionLength} characters>"`,
+      `Usage: npm run starter -- "<question of at most ${LIMITS.maxQuestionLength} characters>"`,
     );
   }
   const baseURL = process.env.OPENAI_BASE_URL || undefined;
-  if (baseURL) checkHttpUrl(baseURL, 'OPENAI_BASE_URL');
+  if (baseURL) parseHttpUrl(baseURL, 'OPENAI_BASE_URL');
   const client = new OpenAI({ apiKey, baseURL, maxRetries: 0, timeout: LIMITS.requestTimeoutMs });
-  const ctx: ToolContext = {
+
+  // Your mandate starts here: the registry is the complete list of what the model may call.
+  const registry = createRegistry(READ_ONLY_SOLANA_TOOLS);
+  const context: SolanaToolContext & { signal: AbortSignal } = {
     rpc: createRpc(process.env.SOLANA_RPC_URL),
     signal: AbortSignal.timeout(LIMITS.sessionDeadlineMs),
     ...(process.env.JUPITER_API_KEY ? { jupiterApiKey: process.env.JUPITER_API_KEY } : {}),
   };
-  console.log(
-    await runToolLoop(client, model, question, createRegistry(READ_ONLY_TOOLS), ctx, (line) =>
-      console.error(line),
-    ),
-  );
+  const answer = await runToolLoop(client, model, question, registry, context, (line) => console.error(line));
+  console.log(answer);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -157,7 +159,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           ? `model API returned HTTP ${error.status}`
           : 'model API request failed (connection or timeout)'
         : safeErrorMessage(error);
-    console.error('Tool-calling example failed:', detail);
+    console.error('Starter failed:', detail);
     process.exitCode = 1;
   });
 }

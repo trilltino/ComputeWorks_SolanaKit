@@ -14,7 +14,7 @@ import {
   ACCOUNT_SIZE,
   VERIFIER_PROGRAM_ID,
   type SignerInspection,
-} from '../src/attestation/accounts.ts';
+} from '../attestation/accounts.ts';
 import { account, addressOf, clockBytes, fakeRpc, filled, SYSVAR, type Call } from './helpers.ts';
 
 const fixture = JSON.parse(
@@ -86,28 +86,31 @@ const SIGNER = addressOf(filled(7));
 const MEASUREMENT = '09'.repeat(48);
 const [, BUMP] = await signerRecordAddress(SIGNER);
 
+/** A synthetic V2 record. `m` fills the measurement with one byte; `measurement` sets it exactly. */
 function record(
   o: {
     signer?: Uint8Array;
     platform?: number;
     m?: number;
+    measurement?: Uint8Array;
     registered?: bigint;
     slot?: bigint;
     unix?: bigint;
     bump?: number;
   } = {},
 ): Uint8Array {
-  const d = new Uint8Array(ACCOUNT_SIZE);
-  d.set([43, 255, 114, 40, 233, 28, 127, 238]);
-  d.set(o.signer ?? filled(7), 8);
-  d[40] = o.platform ?? 1;
-  d.fill(o.m ?? 9, 41, 89);
-  const v = new DataView(d.buffer);
-  v.setBigUint64(129, o.registered ?? 100n, true);
-  v.setBigUint64(137, o.slot ?? 1000n, true);
-  d[145] = o.bump ?? BUMP;
-  v.setBigInt64(146, o.unix ?? 2000n, true);
-  return d;
+  const data = new Uint8Array(ACCOUNT_SIZE);
+  data.set([43, 255, 114, 40, 233, 28, 127, 238]);
+  data.set(o.signer ?? filled(7), 8);
+  data[40] = o.platform ?? 1;
+  if (o.measurement) data.set(o.measurement, 41);
+  else data.fill(o.m ?? 9, 41, 89);
+  const view = new DataView(data.buffer);
+  view.setBigUint64(129, o.registered ?? 100n, true);
+  view.setBigUint64(137, o.slot ?? 1000n, true);
+  data[145] = o.bump ?? BUMP;
+  view.setBigInt64(146, o.unix ?? 2000n, true);
+  return data;
 }
 
 interface Opts {
@@ -121,7 +124,7 @@ function inspect(data: Uint8Array | null, o: Opts = {}) {
   const clock = o.clock ?? { slot: 500n, unix: 1000n };
   return inspectSignerSnapshot({
     signer: SIGNER,
-    programId: o.programId ?? VERIFIER_PROGRAM_ID,
+    verifierProgramId: o.programId ?? VERIFIER_PROGRAM_ID,
     contextSlot: o.contextSlot ?? clock.slot,
     record: data ? { owner: o.owner ?? o.programId ?? VERIFIER_PROGRAM_ID, data } : null,
     clock: { owner: (o.clockOwner ?? SYSVAR) as Address, data: clockBytes(clock.slot, clock.unix) },
@@ -132,7 +135,12 @@ const trust = async (
   platform = 'amd-sev-snp',
   measurement = MEASUREMENT,
   programId?: string,
-) => verifyTrustedSigner(await i, { platform, measurement, ...(programId ? { programId } : {}) });
+) =>
+  verifyTrustedSigner(await i, {
+    platform,
+    measurement,
+    ...(programId ? { verifierProgramId: programId } : {}),
+  });
 
 test('a matching, live record is a trusted active identity', async () => {
   const i = await inspect(record());
@@ -184,19 +192,41 @@ test('records that only inspect are never trusted', async () => {
     assert.equal(result.verified, false, name);
     assert.match(result.failures.join('; '), pattern, name);
   }
-  assert.match(
-    (await trust(inspect(record({ platform: 3 })), 'gcp-confidential-space')).failures.join(),
-    /expected platform must be one of/,
-  );
-  assert.match(
-    (await trust(inspect(record()), 'toString')).failures.join(),
-    /expected platform must be one of/,
-  );
+  // NVIDIA has no authenticated evidence path upstream, mock is not hardware, and names
+  // inherited from Object.prototype are not platforms.
+  for (const platform of ['nvidia-gpu', 'mock', 'toString']) {
+    const failures = (await trust(inspect(record()), platform)).failures.join();
+    assert.match(failures, /expected platform must be one of/, platform);
+  }
   assert.match((await trust(inspect(record()), 'amd-sev-snp', 'zz')).failures.join(), /96 hex/);
   await assert.rejects(
     inspect(record(), { clockOwner: addressOf(filled(9)) }),
     /Clock sysvar account is malformed/,
   );
+});
+
+test('Confidential Space and TDX: a 32-byte digest is zero-padded exactly as the verifier stores it', async () => {
+  // Upstream writes image_digest (GCP) or td_platform_digest (TDX) into bytes 0..32 and leaves 32..48 zero.
+  const digest = 'ab'.repeat(32);
+  const stored = Uint8Array.from([...Buffer.from(digest, 'hex'), ...new Uint8Array(16)]);
+  const verified = { verified: true, failures: [] };
+  for (const [platformId, platform] of [
+    [3, 'gcp-confidential-space'],
+    [5, 'intel-tdx'],
+  ] as const) {
+    const inspection = inspect(record({ platform: platformId, measurement: stored }));
+    assert.deepEqual(await trust(inspection, platform, digest), verified, platform);
+    assert.deepEqual(await trust(inspection, platform, `sha256:${digest.toUpperCase()}`), verified, platform);
+    assert.deepEqual(
+      await trust(inspection, platform, Buffer.from(stored).toString('hex')),
+      verified,
+      platform,
+    );
+    const other = (await trust(inspection, platform, 'cd'.repeat(32))).failures.join();
+    assert.match(other, /measurement does not match/, platform);
+  }
+  // A short digest is not a valid expectation for platforms whose measurement is a full 48-byte value.
+  assert.match((await trust(inspect(record()), 'amd-sev-snp', digest)).failures.join(), /96 hex/);
 });
 
 test('trust is bound to an independently configured verifier program', async () => {

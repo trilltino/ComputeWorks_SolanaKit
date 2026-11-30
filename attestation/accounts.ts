@@ -1,7 +1,8 @@
 // Mode A attested-signer records of the Solana Confidential Compute verifier.
 // Layout, seeds and validity rules follow solana-foundation/confidential-compute
-// (Apache-2.0) at 53e4e42dd4557013af2fb5781d652bb434f77550: sdks/typescript/src/index.ts
-// and crates/solana-confidential-compute-cpi/src/lib.rs (assert_attestation_signer).
+// (Apache-2.0) at 53e4e42dd4557013af2fb5781d652bb434f77550: sdks/typescript/src/index.ts,
+// crates/solana-confidential-compute-cpi/src/lib.rs (assert_attestation_signer) and the
+// verifier's measurement construction in programs/solana-confidential-compute-verifier.
 // Upstream's TypeScript SDK is not on npm, so this is a small version-specific decoder.
 //
 // Three separate results:
@@ -19,11 +20,11 @@ import {
   type Address,
 } from '@solana/kit';
 import {
-  accountData,
-  deadline,
-  hex,
+  decodeAccountData,
+  decodeClock,
+  deadlineSignal,
   parseAddress,
-  readClock,
+  toHex,
   CLOCK_SYSVAR,
   type AccountSnapshot,
   type ClockSnapshot,
@@ -32,8 +33,8 @@ import {
 } from '../solana/rpc.ts';
 
 export const VERIFIER_PROGRAM_ID = address('EKfHCTnsbRQfURsdmzkmuoxUx7DVt8WsQ5X7t49ZZZh');
-const SIGNER_SEED = 'attested_signer_v2';
 export const ACCOUNT_SIZE = 154;
+const SIGNER_SEED = 'attested_signer_v2';
 const DISCRIMINATOR = Uint8Array.from([43, 255, 114, 40, 233, 28, 127, 238]);
 
 export const PLATFORMS: Readonly<Record<number, string>> = Object.freeze({
@@ -44,20 +45,29 @@ export const PLATFORMS: Readonly<Record<number, string>> = Object.freeze({
   5: 'intel-tdx',
   255: 'mock',
 });
+
 /**
- * Platforms this kit will treat as trusted. Upstream consumers also accept 3 (GCP
- * Confidential Space), but its 48-byte measurement encodes an image digest whose layout
- * this kit has not validated, so it is inspect-only. Upstream consumers reject 4 (NVIDIA).
+ * Platforms this kit treats as trusted, matching what upstream consumers accept
+ * (assert_attestation_signer: 1, 2, 3, 5). NVIDIA (4) has no authenticated evidence
+ * path upstream and mock (255) is not hardware; both are inspect-only.
  */
 export const TRUSTED_PLATFORMS: Readonly<Record<string, number>> = Object.freeze({
   'amd-sev-snp': 1,
   'aws-nitro': 2,
+  'gcp-confidential-space': 3,
   'intel-tdx': 5,
 });
+
+/**
+ * Platforms whose 48-byte measurement is a 32-byte digest followed by 16 zero bytes:
+ * the container image digest for Confidential Space, and td_platform_digest for TDX.
+ */
+const DIGEST_MEASUREMENT_PLATFORMS: ReadonlySet<number> = new Set([3, 5]);
 
 export interface AttestedSigner {
   signer: Address;
   platform: number;
+  /** 48 bytes, hex. */
   measurement: string;
   chipIdHash: string;
   tcbVersion: bigint;
@@ -70,35 +80,6 @@ export interface AttestedSigner {
   expiresUnix: bigint;
 }
 
-/** Decode the packed 154-byte V2 record. Throws on any other size or discriminator. */
-export function decodeAttestedSigner(data: Uint8Array): AttestedSigner {
-  if (data.length !== ACCOUNT_SIZE) {
-    throw new Error(`unsupported layout: ${data.length} bytes, expected ${ACCOUNT_SIZE}`);
-  }
-  if (!DISCRIMINATOR.every((b, i) => data[i] === b)) {
-    throw new Error('unsupported layout: not an AttestedSignerAccount discriminator');
-  }
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  return {
-    signer: getAddressDecoder().decode(data.subarray(8, 40)),
-    platform: data[40] as number,
-    measurement: hex(data.subarray(41, 89)),
-    chipIdHash: hex(data.subarray(89, 121)),
-    tcbVersion: view.getBigUint64(121, true),
-    registeredSlot: view.getBigUint64(129, true),
-    expiresSlot: view.getBigUint64(137, true),
-    bump: data[145] as number,
-    expiresUnix: view.getBigInt64(146, true),
-  };
-}
-
-export async function signerRecordAddress(signer: Address, programId: Address = VERIFIER_PROGRAM_ID) {
-  return getProgramDerivedAddress({
-    programAddress: programId,
-    seeds: [SIGNER_SEED, getAddressEncoder().encode(signer)],
-  });
-}
-
 export interface Check {
   name: string;
   ok: boolean;
@@ -108,7 +89,7 @@ export interface Check {
 /** Raw accounts from one getMultipleAccounts call: the only input any result is computed from. */
 export interface SignerSnapshot {
   signer: Address;
-  programId: Address;
+  verifierProgramId: Address;
   contextSlot: bigint;
   /** The account at the derived record address, or null if there is none. */
   record: AccountSnapshot | null;
@@ -118,7 +99,7 @@ export interface SignerSnapshot {
 export interface SignerInspection {
   snapshot: SignerSnapshot;
   signer: Address;
-  programId: Address;
+  verifierProgramId: Address;
   recordAddress: Address;
   contextSlot: bigint;
   clock: ClockSnapshot;
@@ -129,17 +110,59 @@ export interface SignerInspection {
   state: { revoked: boolean; expiredBySlot: boolean; expiredByUnix: boolean; active: boolean } | null;
 }
 
+export interface TrustExpectation {
+  /** From your own configuration, never from the workload or its evidence. */
+  platform: string;
+  /**
+   * The full 48-byte measurement as 96 hex characters. For Confidential Space and TDX a
+   * 32-byte digest (64 hex characters, optionally prefixed "sha256:") is also accepted
+   * and zero-padded exactly as the verifier stores it.
+   */
+  measurement: string;
+  /** The verifier you trust. Default: the shared devnet verifier. */
+  verifierProgramId?: string;
+}
+
+/** Decode the packed 154-byte V2 record. Throws on any other size or discriminator. */
+export function decodeAttestedSigner(data: Uint8Array): AttestedSigner {
+  if (data.length !== ACCOUNT_SIZE) {
+    throw new Error(`unsupported layout: ${data.length} bytes, expected ${ACCOUNT_SIZE}`);
+  }
+  if (!DISCRIMINATOR.every((byte, i) => data[i] === byte)) {
+    throw new Error('unsupported layout: not an AttestedSignerAccount discriminator');
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return {
+    signer: getAddressDecoder().decode(data.subarray(8, 40)),
+    platform: data[40] as number,
+    measurement: toHex(data.subarray(41, 89)),
+    chipIdHash: toHex(data.subarray(89, 121)),
+    tcbVersion: view.getBigUint64(121, true),
+    registeredSlot: view.getBigUint64(129, true),
+    expiresSlot: view.getBigUint64(137, true),
+    bump: data[145] as number,
+    expiresUnix: view.getBigInt64(146, true),
+  };
+}
+
+export async function signerRecordAddress(signer: Address, verifierProgramId: Address = VERIFIER_PROGRAM_ID) {
+  return getProgramDerivedAddress({
+    programAddress: verifierProgramId,
+    seeds: [SIGNER_SEED, getAddressEncoder().encode(signer)],
+  });
+}
+
 /** Inspect a snapshot without RPC access. The record address and bump are derived here, not taken from the caller. */
 export async function inspectSignerSnapshot(snapshot: SignerSnapshot): Promise<SignerInspection> {
-  const { signer, programId, contextSlot, record: account } = snapshot;
-  const clock = readClock(snapshot.clock);
-  const [recordAddress, canonicalBump] = await signerRecordAddress(signer, programId);
+  const { signer, verifierProgramId, contextSlot, record: account } = snapshot;
+  const clock = decodeClock(snapshot.clock);
+  const [recordAddress, canonicalBump] = await signerRecordAddress(signer, verifierProgramId);
   const checks: Check[] = [];
   const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
   const result: SignerInspection = {
     snapshot,
     signer,
-    programId,
+    verifierProgramId,
     recordAddress,
     contextSlot,
     clock,
@@ -147,6 +170,7 @@ export async function inspectSignerSnapshot(snapshot: SignerSnapshot): Promise<S
     checks,
     state: null,
   };
+
   add(
     'snapshot is consistent',
     clock.slot <= contextSlot,
@@ -157,7 +181,7 @@ export async function inspectSignerSnapshot(snapshot: SignerSnapshot): Promise<S
     return result;
   }
   add('record exists', true, `at ${recordAddress}`);
-  if (account.owner !== programId) {
+  if (account.owner !== verifierProgramId) {
     add('owner is verifier program', false, `owner ${account.owner}`);
     return result;
   }
@@ -189,6 +213,7 @@ export async function inspectSignerSnapshot(snapshot: SignerSnapshot): Promise<S
     record.registeredSlot <= clock.slot && (revoked || record.registeredSlot <= record.expiresSlot),
     `registered ${record.registeredSlot}, expires ${record.expiresSlot}, clock ${clock.slot}`,
   );
+
   // Upstream: Unix expiry is exclusive and a negative clock is invalid; slot expiry is inclusive.
   const expiredBySlot = clock.slot > record.expiresSlot;
   const expiredByUnix = !(clock.unixTimestamp >= 0n && clock.unixTimestamp < record.expiresUnix);
@@ -205,34 +230,25 @@ export async function inspectSignerSnapshot(snapshot: SignerSnapshot): Promise<S
 export async function inspectSignerRecord(
   rpc: SolanaRpc,
   signerInput: unknown,
-  opts: ReadOptions & { programId?: Address } = {},
+  options: ReadOptions & { verifierProgramId?: Address } = {},
 ): Promise<SignerInspection> {
   const signer = parseAddress(signerInput, 'signer');
-  const programId = opts.programId ?? VERIFIER_PROGRAM_ID;
-  const [recordAddress] = await signerRecordAddress(signer, programId);
+  const verifierProgramId = options.verifierProgramId ?? VERIFIER_PROGRAM_ID;
+  const [recordAddress] = await signerRecordAddress(signer, verifierProgramId);
   const { context, value } = await rpc
     .getMultipleAccounts([recordAddress, CLOCK_SYSVAR], {
       encoding: 'base64',
-      commitment: opts.commitment ?? 'finalized',
+      commitment: options.commitment ?? 'finalized',
     })
-    .send({ abortSignal: deadline(opts) });
+    .send({ abortSignal: deadlineSignal(options) });
   const [record, clock] = value;
   return inspectSignerSnapshot({
     signer,
-    programId,
+    verifierProgramId,
     contextSlot: context.slot,
-    record: record ? { owner: record.owner, data: accountData(record.data, 'record data') } : null,
-    clock: clock ? { owner: clock.owner, data: accountData(clock.data, 'Clock data') } : null,
+    record: record ? { owner: record.owner, data: decodeAccountData(record.data, 'record data') } : null,
+    clock: clock ? { owner: clock.owner, data: decodeAccountData(clock.data, 'Clock data') } : null,
   });
-}
-
-export interface TrustExpectation {
-  /** From your own configuration, never from the workload or its evidence. */
-  platform: string;
-  /** 96 hex characters. */
-  measurement: string;
-  /** The verifier you trust. Default: the shared devnet verifier. */
-  programId?: string;
 }
 
 /**
@@ -248,38 +264,47 @@ export async function verifyTrustedSigner(
   expected: TrustExpectation,
 ): Promise<{ verified: boolean; failures: string[] }> {
   const fresh = await inspectSignerSnapshot(inspection.snapshot);
-  const failures = fresh.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`);
-  let trustedProgram: Address | null = null;
+  const failures = fresh.checks.filter((check) => !check.ok).map((check) => `${check.name}: ${check.detail}`);
+
+  let trustedVerifier: Address | null = null;
   try {
-    trustedProgram =
-      expected.programId === undefined
+    trustedVerifier =
+      expected.verifierProgramId === undefined
         ? VERIFIER_PROGRAM_ID
-        : parseAddress(expected.programId, 'expected programId');
+        : parseAddress(expected.verifierProgramId, 'expected verifierProgramId');
   } catch (error) {
-    failures.push(error instanceof Error ? error.message : 'invalid expected programId');
+    failures.push(error instanceof Error ? error.message : 'invalid expected verifierProgramId');
   }
-  if (trustedProgram && fresh.programId !== trustedProgram) {
-    failures.push(`record is from program ${fresh.programId}, not the trusted verifier ${trustedProgram}`);
+  if (trustedVerifier && fresh.verifierProgramId !== trustedVerifier) {
+    failures.push(
+      `record is from program ${fresh.verifierProgramId}, not the trusted verifier ${trustedVerifier}`,
+    );
   }
+
   const platform = Object.hasOwn(TRUSTED_PLATFORMS, expected.platform)
     ? TRUSTED_PLATFORMS[expected.platform]
     : undefined;
   if (platform === undefined) {
     failures.push(`expected platform must be one of ${Object.keys(TRUSTED_PLATFORMS).join(', ')}`);
   }
-  if (typeof expected.measurement !== 'string' || !/^[0-9a-f]{96}$/i.test(expected.measurement)) {
-    failures.push('expected measurement must be 96 hex characters');
-  }
-  const { record, state } = fresh;
-  if (!record || !state) {
-    return { verified: false, failures: failures.length ? failures : ['no decodable record'] };
-  }
-  if (platform !== undefined && record.platform !== platform) {
+  const measurement = platform === undefined ? null : expectedMeasurement(platform, expected.measurement);
+  if (platform !== undefined && measurement === null) {
     failures.push(
-      `platform ${record.platform} (${PLATFORMS[record.platform] ?? 'unknown'}) is not the expected ${expected.platform}`,
+      DIGEST_MEASUREMENT_PLATFORMS.has(platform)
+        ? 'expected measurement must be 96 hex characters, or a 64-hex-character digest'
+        : 'expected measurement must be 96 hex characters',
     );
   }
-  if (typeof expected.measurement === 'string' && record.measurement !== expected.measurement.toLowerCase()) {
+
+  const { record, state } = fresh;
+  if (!record || !state) {
+    return { verified: false, failures: failures.length > 0 ? failures : ['no decodable record'] };
+  }
+  if (platform !== undefined && record.platform !== platform) {
+    const name = PLATFORMS[record.platform] ?? 'unknown';
+    failures.push(`platform ${record.platform} (${name}) is not the expected ${expected.platform}`);
+  }
+  if (measurement !== null && record.measurement !== measurement) {
     failures.push('measurement does not match the expected measurement');
   }
   if (state.revoked) failures.push('revoked (expires_slot is 0)');
@@ -290,4 +315,15 @@ export async function verifyTrustedSigner(
     failures.push(`expired at unix ${record.expiresUnix}; cluster time ${fresh.clock.unixTimestamp}`);
   }
   return { verified: failures.length === 0, failures };
+}
+
+/** The 48-byte measurement, lower-case hex, that a trusted record must hold; null if malformed. */
+function expectedMeasurement(platform: number, input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const value = input.toLowerCase();
+  if (/^[0-9a-f]{96}$/.test(value)) return value;
+  const digest = value.replace(/^sha256:/, '');
+  if (DIGEST_MEASUREMENT_PLATFORMS.has(platform) && /^[0-9a-f]{64}$/.test(digest))
+    return digest + '00'.repeat(16);
+  return null;
 }

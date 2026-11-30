@@ -1,6 +1,16 @@
 // Shared RPC configuration and input validation. Every primitive takes an `rpc`
 // argument, so callers choose the cluster and tests inject a transport.
-import { address, createSolanaRpc, type Address, type Commitment } from '@solana/kit';
+import { setTimeout as sleep } from 'node:timers/promises';
+import {
+  address,
+  createDefaultRpcTransport,
+  createSolanaRpcFromTransport,
+  isSolanaError,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
+  type Address,
+  type Commitment,
+  type RpcTransport,
+} from '@solana/kit';
 
 export const DEVNET_RPC_URL = 'https://api.devnet.solana.com';
 
@@ -12,12 +22,29 @@ export const SOLANA_NETWORKS = {
 } as const;
 
 export const CLOCK_SYSVAR = address('SysvarC1ock11111111111111111111111111111111');
-const SYSVAR_PROGRAM = address('Sysvar1111111111111111111111111111111111111');
 export const U64_MAX = 2n ** 64n - 1n;
+const SYSVAR_PROGRAM = address('Sysvar1111111111111111111111111111111111111');
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 600_000;
 
-export type SolanaRpc = ReturnType<typeof createSolanaRpc>;
+// Read-only methods are retried on rate limiting and gateway errors. Anything that
+// changes state (sendTransaction) is never retried.
+const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
+  'getAccountInfo',
+  'getBalance',
+  'getBlockHeight',
+  'getGenesisHash',
+  'getLatestBlockhash',
+  'getMultipleAccounts',
+  'getSignatureStatuses',
+  'getTokenAccountsByOwner',
+  'getTransaction',
+]);
+const RETRYABLE_HTTP_STATUS: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+const MAX_ATTEMPTS = 3;
+const MAX_RETRY_DELAY_MS = 5_000;
+
+export type SolanaRpc = ReturnType<typeof createRpc>;
 
 export interface CallOptions {
   /** Per-call deadline. Default 15 s. */
@@ -25,6 +52,7 @@ export interface CallOptions {
   /** Cancels the call from the caller's side. */
   signal?: AbortSignal;
 }
+
 export interface ReadOptions extends CallOptions {
   commitment?: Commitment;
 }
@@ -32,7 +60,7 @@ export interface ReadOptions extends CallOptions {
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /** https, or http to this machine. Errors never echo the URL, which may embed an API token. */
-export function checkHttpUrl(input: string | URL, label: string): URL {
+export function parseHttpUrl(input: string | URL, label: string): URL {
   let url: URL;
   try {
     url = new URL(input);
@@ -46,27 +74,57 @@ export function checkHttpUrl(input: string | URL, label: string): URL {
   return url;
 }
 
-/** Devnet unless a URL is given. Never falls back to mainnet. */
-export function createRpc(url?: string): SolanaRpc {
-  if (!url) return createSolanaRpc(DEVNET_RPC_URL);
-  checkHttpUrl(url, 'RPC URL');
-  return createSolanaRpc(url);
+/**
+ * Devnet unless a URL is given; never falls back to mainnet. Read-only calls that
+ * meet HTTP 429, 502, 503 or 504 are retried up to twice, honouring Retry-After
+ * (capped at 5 s) and the caller's deadline.
+ */
+export function createRpc(url?: string) {
+  const endpoint = url ? parseHttpUrl(url, 'RPC URL').href : DEVNET_RPC_URL;
+  return createSolanaRpcFromTransport(withReadRetries(createDefaultRpcTransport({ url: endpoint })));
+}
+
+function withReadRetries(transport: RpcTransport): RpcTransport {
+  return async <TResponse>(config: Parameters<RpcTransport>[0]) => {
+    const method = (config.payload as { method?: unknown } | null)?.method;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await transport<TResponse>(config);
+      } catch (error) {
+        const retryable =
+          attempt < MAX_ATTEMPTS &&
+          typeof method === 'string' &&
+          RETRYABLE_METHODS.has(method) &&
+          isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) &&
+          RETRYABLE_HTTP_STATUS.has(error.context.statusCode);
+        if (!retryable) throw error;
+        await sleep(retryDelayMs(error.context.headers, attempt), undefined, { signal: config.signal });
+      }
+    }
+  };
+}
+
+function retryDelayMs(headers: Headers, attempt: number): number {
+  const retryAfter = headers.get('retry-after');
+  const seconds = retryAfter === null ? NaN : Number(retryAfter);
+  const requested = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 250 * 2 ** attempt;
+  return Math.min(requested, MAX_RETRY_DELAY_MS);
 }
 
 /** One AbortSignal for a call: the caller's signal, if any, plus a validated timeout. */
-export function deadline(opts: CallOptions = {}): AbortSignal {
-  const ms = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  if (!Number.isSafeInteger(ms) || ms < 1 || ms > MAX_TIMEOUT_MS) {
+export function deadlineSignal(options: CallOptions = {}): AbortSignal {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
     throw new RangeError(`timeoutMs must be an integer from 1 to ${MAX_TIMEOUT_MS}`);
   }
-  const timeout = AbortSignal.timeout(ms);
-  return opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 }
 
 /** The CAIP-2 network of the cluster behind `rpc`, from its genesis hash. One RPC call. */
-export async function getClusterNetwork(rpc: SolanaRpc, opts: CallOptions = {}): Promise<string> {
-  const genesis = await rpc.getGenesisHash().send({ abortSignal: deadline(opts) });
-  return `solana:${genesis.slice(0, 32)}`;
+export async function getClusterNetwork(rpc: SolanaRpc, options: CallOptions = {}): Promise<string> {
+  const genesisHash = await rpc.getGenesisHash().send({ abortSignal: deadlineSignal(options) });
+  return `solana:${genesisHash.slice(0, 32)}`;
 }
 
 /** Kit's parser: base58 that decodes to exactly 32 bytes. */
@@ -125,7 +183,7 @@ export function decodeBase64(value: unknown, label = 'base64 data'): Uint8Array 
 }
 
 /** Account data as Kit returns it for `encoding: 'base64'`. */
-export function accountData(data: unknown, label = 'account data'): Uint8Array {
+export function decodeAccountData(data: unknown, label = 'account data'): Uint8Array {
   if (!Array.isArray(data) || data.length !== 2 || data[1] !== 'base64') {
     throw new TypeError(`${label} is not base64-encoded`);
   }
@@ -136,13 +194,14 @@ export interface AccountSnapshot {
   owner: Address;
   data: Uint8Array;
 }
+
 export interface ClockSnapshot {
   slot: bigint;
   unixTimestamp: bigint;
 }
 
 /** Clock sysvar: 40 bytes owned by the sysvar program. slot u64 @0, unix_timestamp i64 @32. */
-export function readClock(account: AccountSnapshot | null): ClockSnapshot {
+export function decodeClock(account: AccountSnapshot | null): ClockSnapshot {
   if (!account) throw new Error('RPC returned no Clock sysvar');
   if (account.owner !== SYSVAR_PROGRAM || account.data.length !== 40) {
     throw new Error('Clock sysvar account is malformed');
@@ -151,20 +210,36 @@ export function readClock(account: AccountSnapshot | null): ClockSnapshot {
   return { slot: view.getBigUint64(0, true), unixTimestamp: view.getBigInt64(32, true) };
 }
 
-export const hex = (bytes: Uint8Array): string =>
+export const toHex = (bytes: Uint8Array): string =>
   Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('hex');
 
 /** JSON.stringify replacer for RPC values, which Kit returns as bigint. */
-export const bigintJson = (_key: string, value: unknown): unknown =>
+export const jsonBigintReplacer = (_key: string, value: unknown): unknown =>
   typeof value === 'bigint' ? value.toString() : value;
 
+const URL_PATTERN = /[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi;
+const AUTH_SCHEME_PATTERN = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi;
+const SECRET_PARAMETER_PATTERN =
+  /\b(api[-_]?key|access[-_]?token|token|secret|password|authorization)(["']?\s*[:=]\s*["']?)[^\s"',;&]+/gi;
+
 /**
- * An error message that is safe to print or hand to a model: URLs (which can carry
- * RPC or API tokens) are removed and the text is shortened.
+ * A message that is safer to print or hand to a model. RPC transport errors become
+ * their HTTP status; URLs, bearer tokens and key=value secrets are removed; the text is
+ * shortened. Redaction cannot recognise every secret, so never put credentials in
+ * error messages of your own.
  */
 export function safeErrorMessage(error: unknown, maxLength = 300): string {
+  if (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) {
+    return `RPC request failed with HTTP ${error.context.statusCode}`;
+  }
+  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+    return 'request timed out or was cancelled';
+  }
   const message =
     error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown error';
-  const redacted = message.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi, '[url]');
+  const redacted = message
+    .replace(URL_PATTERN, '[url]')
+    .replace(AUTH_SCHEME_PATTERN, '$1 [redacted]')
+    .replace(SECRET_PARAMETER_PATTERN, '$1$2[redacted]');
   return redacted.length > maxLength ? `${redacted.slice(0, maxLength)}…` : redacted;
 }

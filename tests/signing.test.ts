@@ -21,7 +21,7 @@ import {
   signTransaction,
   submitTransaction,
   verifyMessage,
-} from '../src/solana/signer.ts';
+} from '../solana/signer.ts';
 import { BLOCKHASH, fakeRpc, type Call } from './helpers.ts';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
