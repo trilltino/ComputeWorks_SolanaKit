@@ -36,6 +36,8 @@ const REFERENCE_CONSUMER = 'A5cSGHXvQmAejZSVu3D1HwMuaVBJnrt2khz7GVy4cUZZ';
 /** README §4: the recorded AWS Nitro hardware COSE document, and the instruction header before it. */
 const NITRO_DOCUMENT_BYTES = 4526;
 const NITRO_HEADER_BYTES = 53;
+/** SIMD-0296: the size limit of the v1 transaction format. */
+const V1_TRANSACTION_BYTES = 4096;
 
 async function main(dataHex: string) {
   if (!/^([0-9a-f]{2}){1,512}$/i.test(dataHex))
@@ -75,11 +77,17 @@ async function main(dataHex: string) {
   console.log(`Mode B commitment:  ${Buffer.from(commitment).toString('hex')}`);
   console.log(`The verifier rejects this nonce once it is more than ${MAX_NONCE_AGE_SLOTS} slots old.`);
   console.log('Effective privileges come from the final message: recompute on the exact message you submit.');
-  console.log(`Packet limit ${PACKET_DATA_SIZE} bytes. Mode B verifier instruction data:`);
-  console.log(`  AMD SEV-SNP: ${AMD_MODE_B_INSTRUCTION_DATA_SIZE} bytes on its own, so it cannot land`);
+  console.log("Mode B verifier instruction data. Upstream's Mode B builders make legacy and v0 only, which");
   console.log(
-    `  AWS Nitro:   ${NITRO_HEADER_BYTES} + ${NITRO_DOCUMENT_BYTES}-byte hardware document = ${NITRO_HEADER_BYTES + NITRO_DOCUMENT_BYTES} bytes, so it cannot land`,
+    `hold ${PACKET_DATA_SIZE} bytes; devnet also accepts v1 transactions of up to ${V1_TRANSACTION_BYTES} bytes.`,
   );
+  console.log(
+    `  AMD SEV-SNP: ${AMD_MODE_B_INSTRUCTION_DATA_SIZE} bytes: too large for legacy and v0, small enough for v1`,
+  );
+  console.log(
+    `  AWS Nitro:   ${NITRO_HEADER_BYTES} + ${NITRO_DOCUMENT_BYTES}-byte hardware document = ${NITRO_HEADER_BYTES + NITRO_DOCUMENT_BYTES} bytes: too large for every format`,
+  );
+  console.log("  In any format, upstream's on-chain build currently rejects both: it cannot verify P-384.");
   console.log('  GCP Confidential Space: 53 + JWT; it may fit, but its evidence binds no workload key,');
   console.log('  so the sidecar will not sign a consumer instruction with it.');
 }

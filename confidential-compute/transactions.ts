@@ -61,7 +61,8 @@ const SNP_REPORT_SIZE = 1184;
 /**
  * Upstream VERIFY_ATOMIC_WITH_NONCE_IX_LEN (sdks/typescript/src/index.ts): discriminator, 72-byte
  * header, raw SNP report and nonce bump, 1,265 bytes. On its own it exceeds PACKET_DATA_SIZE, so no
- * AMD Mode B transaction fits in a packet; upstream's builders throw PacketTooLargeError.
+ * legacy or v0 AMD Mode B transaction exists; upstream's builders throw PacketTooLargeError. A
+ * 4,096-byte v1 transaction could hold it, but upstream's Mode B builders do not make one.
  */
 export const AMD_MODE_B_INSTRUCTION_DATA_SIZE = 8 + 72 + SNP_REPORT_SIZE + 1;
 

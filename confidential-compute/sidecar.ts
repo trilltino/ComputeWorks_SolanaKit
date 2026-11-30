@@ -35,7 +35,7 @@ import {
 
 export const DEFAULT_SIDECAR_URL = 'http://127.0.0.1:8080';
 /** Request body limit of every sidecar route (server.rs MAX_SIGN_BODY). */
-export const MAX_SIDECAR_REQUEST_BYTES = 65_536;
+const MAX_SIDECAR_REQUEST_BYTES = 65_536;
 const MAX_STATUS_RESPONSE_BYTES = 8_192;
 
 export type EnclaveMode =

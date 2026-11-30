@@ -2,7 +2,7 @@
   "name": "computeworks-solanakit",
   "version": "0.1.0",
   "private": true,
-  "description": "Minimal Solana, x402, confidential compute and agent identity primitives, and Solana AI tooling, for ComputeWorks Track 3: Verifiable AI Agents",
+  "description": "Solana, typed tool, x402 payment and confidential compute primitives for ComputeWorks Track 3",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
@@ -12,21 +12,16 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
-    "starter": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/starter/agent.ts",
-    "starter:custom-tool": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/starter/custom-tool.ts",
+    "starter": "node --disable-warning=ExperimentalWarning examples/starter/custom-tool.ts",
+    "starter:model": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/starter/agent.ts",
     "example:balance": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/solana/balance.ts",
     "example:price": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/solana/price.ts",
     "example:message": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/signing/message.ts",
-    "example:api": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/paid-api/server.ts",
-    "example:purchase": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/paid-api/purchase.ts",
-    "example:pay-sh": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/pay-sh/inspect.ts",
-    "example:enclave-status": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/enclave-status.ts",
-    "example:attestation": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/inspect-signer.ts",
-    "example:transaction": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/inspect-transaction.ts",
+    "example:payment-server": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/payments/server.ts",
+    "example:purchase": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/payments/purchase.ts",
+    "example:confidential-inspect": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/inspect.ts",
     "example:action-commitment": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/action-commitment.ts",
-    "example:attested-signing": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/attested-signing.ts",
-    "example:agent-kit": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/agent-kit/read-action.ts",
-    "example:agent-registry": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/agent-registry/inspect.ts"
+    "example:attested-signing": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/attested-signing.ts"
   },
   "dependencies": {
     "@solana-program/system": "0.16.0",

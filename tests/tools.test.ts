@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { z } from 'zod';
 import type { ChatCompletion } from 'openai/resources/chat/completions';
 import { LIMITS, runToolLoop, type ChatClient } from '../examples/starter/agent.ts';
-import { getSolBalancesTool } from '../examples/starter/custom-tool.ts';
+import { formatLamportsTool, OFFLINE_PROPOSED_CALL } from '../examples/starter/custom-tool.ts';
 import { createRegistry, defineTool, runTool } from '../tools/index.ts';
 import {
   MAX_TOKEN_ACCOUNTS_FOR_MODEL,
@@ -56,39 +56,31 @@ test('malformed tool requests come back as errors, never exceptions', async () =
   }
 });
 
-test('structured arguments: arrays, optional enums and their JSON Schema come from one definition', async () => {
-  const withCustom = createRegistry([...READ_ONLY_SOLANA_TOOLS, getSolBalancesTool]);
-  const def = withCustom.definitions.find((definition) => definition.name === 'get_sol_balances');
+test('the offline starter validates a proposed call and derives JSON Schema from the same definition', async () => {
+  const withCustom = createRegistry([formatLamportsTool]);
+  const def = withCustom.definitions[0];
+  assert.equal(def?.name, 'format_lamports');
   assert.deepEqual(def?.inputSchema, {
     type: 'object',
     properties: {
-      addresses: {
-        type: 'array',
-        minItems: 1,
-        maxItems: 5,
-        items: { type: 'string', maxLength: 64 },
-        description: 'Base58 Solana addresses',
+      lamports: {
+        type: 'string',
+        pattern: '^(0|[1-9][0-9]*)$',
+        maxLength: 20,
+        description: 'Unsigned integer lamports',
       },
-      commitment: { type: 'string', enum: ['confirmed', 'finalized'], description: 'Default confirmed' },
     },
-    required: ['addresses'],
+    required: ['lamports'],
     additionalProperties: false,
   });
-  const ok = await runTool(
-    withCustom,
-    'get_sol_balances',
-    JSON.stringify({ addresses: [WALLET, WALLET], commitment: 'finalized' }),
-    ctx,
-  );
-  assert.ok(ok.ok && Array.isArray(ok.result) && ok.result.length === 2);
-  for (const args of [
-    { addresses: [] },
-    { addresses: Array(6).fill(WALLET) },
-    { addresses: [WALLET], commitment: 'processed' },
-    { addresses: WALLET },
-  ]) {
+  const ok = await runTool(withCustom, OFFLINE_PROPOSED_CALL.name, OFFLINE_PROPOSED_CALL.arguments, {});
+  assert.deepEqual(ok, {
+    ok: true,
+    result: { lamports: '1500000000', sol: '1.5' },
+  });
+  for (const args of [{ lamports: '01' }, { lamports: '-1' }, { lamports: '18446744073709551616' }, {}]) {
     assert.equal(
-      (await runTool(withCustom, 'get_sol_balances', JSON.stringify(args), ctx)).ok,
+      (await runTool(withCustom, 'format_lamports', JSON.stringify(args), {})).ok,
       false,
       JSON.stringify(args),
     );
@@ -109,7 +101,7 @@ test('every default tool has a closed, read-only schema', () => {
     assert.doesNotMatch(d.name, /send|sign|transfer|pay|swap/);
   }
   assert.throws(() => createRegistry([...READ_ONLY_SOLANA_TOOLS, ...READ_ONLY_SOLANA_TOOLS]), /duplicate/);
-  assert.throws(() => createRegistry([{ ...getSolBalancesTool, name: 'Bad Name' }]), /invalid tool name/);
+  assert.throws(() => createRegistry([{ ...formatLamportsTool, name: 'Bad Name' }]), /invalid tool name/);
 });
 
 test('size limits, timeouts, cancellation and redacted failures', async () => {

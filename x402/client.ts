@@ -50,12 +50,10 @@ import {
 } from './terms.ts';
 
 export {
-  parsePaymentNetwork,
   parsePaymentTerms,
   DEVNET_USDC,
   SOLANA_DEVNET,
   SOLANA_MAINNET,
-  type PaymentNetwork,
   type PaymentTerms,
   type ValidatedPaymentTerms,
 } from './terms.ts';
@@ -176,10 +174,6 @@ export interface InspectOptions extends PurchaseOptions {
   payer?: string;
 }
 
-export function parseResourceUrl(input: string | URL): URL {
-  return parseHttpUrl(input, 'Resource URL');
-}
-
 /**
  * One unpaid GET: classify the payment challenge and evaluate each offer against your terms,
  * as purchase() would, without signing anything. The merchant's recipient and price are
@@ -189,7 +183,7 @@ export async function inspectPaymentChallenge(
   resource: string | URL,
   options: InspectOptions = {},
 ): Promise<PaymentChallenge> {
-  const url = parseResourceUrl(resource);
+  const url = parseHttpUrl(resource, 'Resource URL');
   const terms = options.terms ? parsePaymentTerms(options.terms) : null;
   const payer = options.payer === undefined ? null : parseAddress(options.payer, 'payer');
   const headers = Object.entries(options.headers ?? {});
@@ -263,7 +257,7 @@ export function selectPaymentOption(
 /**
  * Signs with the official exact SVM scheme. The SDK's own spend controls are set to
  * the same cap. The SDK fetches the mint and a blockhash from `rpcUrl`, or from the
- * network's public RPC; check that cluster matches `terms.network` (getClusterNetwork).
+ * network's public RPC; check that cluster matches `terms.network` (getClusterIdentity).
  */
 export function createSvmPaymentSigner(
   signer: TransactionSigner,
@@ -296,7 +290,7 @@ export async function purchase(
   paymentSigner: PaymentSigner,
   options: PurchaseOptions = {},
 ): Promise<PurchaseResult> {
-  const url = parseResourceUrl(resource);
+  const url = parseHttpUrl(resource, 'Resource URL');
   const terms = parsePaymentTerms(termsInput);
   const payer = parseAddress(payerInput, 'payer');
   const extraHeaders = Object.entries(options.headers ?? {});

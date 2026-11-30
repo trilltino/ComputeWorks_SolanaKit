@@ -6,8 +6,17 @@
 // Mode B proof. Prints the signed transaction; adding the fee payer's signature and submitting it
 // are separate decisions this example does not make.
 // Refuses unless the sidecar reports active and the key it reports has a trusted on-chain record
-// (ATTESTATION_EXPECTED_PLATFORM, ATTESTATION_EXPECTED_MEASUREMENT). Needs genuine confidential
-// hardware running the sidecar live; there is no fallback signer.
+// (ATTESTATION_EXPECTED_PLATFORM, ATTESTATION_EXPECTED_MEASUREMENT). There is no fallback signer.
+//
+// Why this kit does not build the file for you, at upstream 53e4e42: the only transaction that adds
+// a consumer action is an AMD or Nitro Mode B pair. Upstream's builders (Rust, and a TypeScript SDK
+// that is not on npm) need a genuine hardware report and enforce the 1,232-byte legacy and v0 limit,
+// which AMD evidence and the recorded Nitro document exceed (a 4,096-byte v1 transaction could hold
+// AMD's, but this kit signs only legacy and v0); staged Mode B does not exist; and the shared devnet
+// verifier build fails closed on P-384, so neither is accepted there ("#265" in upstream's docs).
+// No consumer action can therefore be completed end to end today. A verifier-only transaction still
+// needs a live session, which this kit has not demonstrated. This is the call your application makes
+// once upstream and your infrastructure can supply a supported transaction.
 import { readFileSync, statSync } from 'node:fs';
 import {
   createSidecarClient,

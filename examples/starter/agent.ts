@@ -1,4 +1,4 @@
-// npm run starter -- "<question>"
+// npm run starter:model -- "<question>"
 // The starter: a model answers questions with the read-only Solana tools. The model runs
 // off-chain and only proposes tool calls; this process validates and runs them through
 // the registry in tools/. Your harness decides which tools exist and who may use them.
@@ -132,7 +132,7 @@ async function main() {
   }
   if (!question || question.length > LIMITS.maxQuestionLength) {
     throw new Error(
-      `Usage: npm run starter -- "<question of at most ${LIMITS.maxQuestionLength} characters>"`,
+      `Usage: npm run starter:model -- "<question of at most ${LIMITS.maxQuestionLength} characters>"`,
     );
   }
   const baseURL = process.env.OPENAI_BASE_URL || undefined;

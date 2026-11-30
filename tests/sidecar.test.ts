@@ -33,7 +33,6 @@ import {
   createSidecarClient,
   getSidecarStatus,
   getSlotHashNonce,
-  parseSidecarStatus,
   requestAttestedSignature,
   signerRecordAddress,
   verifySidecarIdentity,
@@ -41,6 +40,7 @@ import {
   SidecarHttpError,
   VERIFIER_PROGRAM_ID,
 } from '../confidential-compute/index.ts';
+import { parseSidecarStatus } from '../confidential-compute/sidecar.ts';
 import { createSidecarOperator } from '../confidential-compute/enrollment.ts';
 import { PACKET_DATA_SIZE } from '../solana/message.ts';
 import {
@@ -587,7 +587,7 @@ test('nonce: the newest SlotHashes entry, refused when stale, foreign or empty',
   await assert.rejects(getSlotHashNonce(sysvar([])), /empty/);
 });
 
-test('packet size: an AMD Mode B verifier instruction alone exceeds a Solana packet', () => {
+test('packet size: an AMD Mode B verifier instruction alone exceeds the legacy and v0 limit', () => {
   assert.equal(AMD_MODE_B_INSTRUCTION_DATA_SIZE, 1265);
   assert.ok(AMD_MODE_B_INSTRUCTION_DATA_SIZE > PACKET_DATA_SIZE);
 });

@@ -1,17 +1,12 @@
 // Public Solana primitives. Import from here; other exports of the individual files are internal.
 export {
   createRpc,
-  deadlineSignal,
   formatUnits,
   getClusterIdentity,
-  getClusterNetwork,
   parseAddress,
   parseAmount,
   parseHttpUrl,
   safeErrorMessage,
-  DEVNET_RPC_URL,
-  SOLANA_NETWORKS,
-  U64_MAX,
   type CallOptions,
   type ClusterIdentity,
   type ReadOptions,
@@ -20,7 +15,6 @@ export {
 export {
   getSolBalance,
   getTokenBalances,
-  TOKEN_PROGRAMS,
   type SolBalance,
   type TokenBalance,
   type TokenBalances,
@@ -29,13 +23,12 @@ export {
 export {
   getOraclePrice,
   parseFeedId,
-  pythFeedAddress,
   PYTH_FEEDS,
   StalePriceError,
   type OracleOptions,
   type OraclePrice,
 } from './pyth.ts';
-export { getTokenPrice, JUPITER_PRICE_URL, type JupiterOptions, type TokenPrice } from './jupiter.ts';
+export { getTokenPrice, type JupiterOptions, type TokenPrice } from './jupiter.ts';
 export {
   buildSolTransfer,
   confirmTransaction,
