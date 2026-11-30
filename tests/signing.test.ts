@@ -75,15 +75,14 @@ test('keypair files: solana-keygen format, matching halves, nothing echoed', asy
       ['not-json', `SECRET-${a.secret.join(',')}`, /not valid JSON/],
       ['huge', JSON.stringify(Array(2000).fill(1)), /too large/],
     ];
+    // A run of secret bytes, not one: a single byte such as 64 also occurs in the error text.
+    const leaked = a.secret.slice(1, 5).join(',');
     for (const [name, content, pattern] of cases) {
       const p = join(dir, `${name}.json`);
       writeFileSync(p, content);
       await assert.rejects(
         loadKeypairFile(p),
-        (e: Error) =>
-          pattern.test(e.message) &&
-          !e.message.includes('SECRET') &&
-          !e.message.includes(String(a.secret[0])),
+        (e: Error) => pattern.test(e.message) && !e.message.includes('SECRET') && !e.message.includes(leaked),
         name,
       );
     }
