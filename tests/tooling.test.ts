@@ -20,6 +20,7 @@ test('project-scoped MCP configuration names only the official Solana Developer 
     .split('\n')
     .filter((line) => line.trim() && !line.startsWith('#'));
   assert.deepEqual(codex, ['[mcp_servers.solana-mcp]', `url = "${SOLANA_MCP}"`]);
+  assert.equal(read('CLAUDE.md').trim(), '# Claude Code instructions\n\n@AGENTS.md');
 });
 
 test('the Solana skill is pinned to a commit and content hash', () => {
