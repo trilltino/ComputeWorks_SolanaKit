@@ -1,199 +1,110 @@
 # ComputeWorks SolanaKit
 
-Small TypeScript primitives for [ComputeWorks](https://luma.com/g8mm8h5v) Track 3: Verifiable AI Agents. The kit covers Solana balances and prices, model tool calling, ordinary signing, x402 paid APIs, and inspection of Solana Confidential Compute records and transactions. Each piece works on its own. **Development preview, devnet by default.** This is not a secure agent framework and not a track solution: you design, enforce and prove the boundaries.
+Small, typed TypeScript primitives for [ComputeWorks](https://luma.com/g8mm8h5v) Track 3: Solana reads, ordinary signing, x402 payments, model tool calling, and inspection of Solana Confidential Compute records and transactions. Each piece works on its own, defaults to devnet, and validates every external input. It is a starter, not an agent framework or a track solution: you decide what your agent may do, enforce it, and prove it.
 
-## Track 3: Verifiable AI Agents
-
-The brief, from the [event page](https://luma.com/g8mm8h5v) (Saturday 12 December 2026, six hours of building, five-minute demo):
+## Track 3
 
 > Let an agent use credentials and tools, and publish a proof that it never left the harness. Build an agent that calls only the tools its harness allows and signs each call from inside that sandbox, or a checker that rejects any action the harness did not permit. Show us the allowed tool call completing, the escape failing, and a record anyone can check, using Solana confidential compute.
 
-"The escape failing" can be shown in two ways, and both fit the brief:
+Keep four things apart:
 
-- **Harness-focused.** An allowed operation runs; an unauthorised one is attempted, and your enforcement stops it.
-- **Checker-focused.** Valid evidence passes; modified, forged or out-of-policy evidence is rejected by an independent checker.
+- **Business scope:** what the agent is for and may do. You define it.
+- **Harness enforcement:** the code that allows or refuses each action. A tool list in an ordinary process is not enforcement on its own.
+- **Sandbox isolation:** what the agent's process can reach (credentials, network, files).
+- **Independently verifiable evidence:** a record someone else can check against the policy without trusting you.
 
-Your business use case defines what the agent may do. The harness enforces it, the sandbox isolates execution and credentials, and the evidence records what happened. Confidential compute can establish where a workload or its key ran. The checker compares the evidence with the expected policy. Confidential compute does not enforce your policy, stop prompt injection or prove that every action was recorded.
+This kit provides safe operations and verification primitives. Defining, enforcing and proving the boundary is the challenge.
 
-## Getting started
+## Quick Start
 
-Requires Node.js 22.16 or later and npm.
+Requires Node.js 22.16 or later.
 
 ```sh
 npm ci
 npm run typecheck
-npm test                      # 42 offline tests, no network
-npm run example:balance -- CKPKJWNdJEqa81x7CkZ14BVPiY6y16Sxs7owznqtWYp5
+npm test                    # offline and deterministic: no network, keys or model
+npm run example:balance -- 4j9MagjGbc7Ks3U2ZAAbQQR1tPvBE6hShT6wvhQwnRHf
 ```
 
-| Command | Does | Needs |
-|---|---|---|
-| `npm run example:balance -- <ADDRESS>` | SOL, SPL Token and Token-2022 balances | nothing |
-| `npm run example:price -- SOL/USD` | Pyth oracle price from Solana | nothing |
-| `npm run example:price -- <MINT>` | Jupiter USD price of a mainnet mint | nothing (optional `JUPITER_API_KEY`) |
-| `npm run example:message` | sign, verify, tamper, fail | nothing |
-| `npm run example:tools -- "<QUESTION>"` | model tool calling over the read-only tools | `OPENAI_API_KEY`, `OPENAI_MODEL` |
-| `npm run example:api` | local x402 paid API | `X402_PAY_TO` |
-| `npm run example:purchase -- --inspect` | show the API's 402 terms; signs nothing | a running `example:api` |
-| `npm run example:purchase` | buy the resource with devnet USDC | `X402_PAYER_KEYPAIR` with devnet USDC |
-| `npm run example:attestation -- <PUBKEY>` | inspect a Mode A attested-signer record | nothing |
-| `npm run example:transaction -- <SIGNATURE>` | inspect a transaction for verifier instructions | nothing |
+Optional settings are in `.env.example` (copy it to `.env`); `SOLANA_RPC_URL` selects the cluster.
 
-Copy `.env.example` to `.env` for settings; every variable is listed there. Code lives in `src/` (`solana/`, `x402/`, `attestation/`), examples in `examples/`, tests in `tests/`.
+## Available Examples
 
-## Solana tools
+| Command                               | Shows                                  | Needs                                |
+| ------------------------------------- | -------------------------------------- | ------------------------------------ |
+| `example:balance -- <ADDRESS>`        | SOL, SPL Token and Token-2022 balances | nothing                              |
+| `example:price -- SOL/USD`            | Pyth price from its on-chain feed      | nothing                              |
+| `example:price -- <MINT>`             | Jupiter USD price of a mainnet mint    | nothing (`JUPITER_API_KEY` optional) |
+| `example:message`                     | sign, verify, tamper, fail             | nothing                              |
+| `example:custom-tool -- <ADDRESS>...` | adding a typed tool                    | nothing                              |
+| `example:tools -- "<QUESTION>"`       | model tool calling                     | `OPENAI_API_KEY`, `OPENAI_MODEL`     |
+| `example:api`                         | local x402 paid API                    | `X402_PAY_TO`                        |
+| `example:purchase -- --inspect`       | the API's 402 terms; signs nothing     | a running `example:api`              |
+| `example:purchase`                    | buy with devnet USDC                   | `X402_PAYER_KEYPAIR`, `X402_PAY_TO`  |
+| `example:attestation -- <PUBKEY>`     | inspect an attested-signer record      | nothing                              |
+| `example:transaction -- <SIGNATURE>`  | inspect verifier instructions          | nothing                              |
 
-`src/solana/` reads through [Solana Kit](https://github.com/anza-xyz/kit). Every function takes an `rpc` argument; `createRpc()` uses `SOLANA_RPC_URL` or devnet.
+Run each with `npm run`. Public entry points are `src/solana/index.ts`, `src/x402/client.ts`, `src/x402/server.ts` and `src/attestation/index.ts`.
 
-- `getSolBalance(rpc, address)` returns lamports and SOL as exact strings, with the slot.
-- `getTokenBalances(rpc, owner)` returns SPL Token and Token-2022 accounts. Each has the exact base-unit `amount`, `decimals`, and `units` (amount shifted by decimals). `rpcUiAmountString` is the RPC's display value; for interest-bearing or scaled Token-2022 mints it includes the mint's multiplier.
-- `getOraclePrice(rpc, feed)` reads Pyth's sponsored push-feed account on the RPC's cluster, together with the Clock sysvar in one call. It returns the exact price and confidence, exponent, publish time and age. It rejects partially verified updates and anything older than `maxAgeSeconds` (default 60). On 2026-11-30 SOL/USD was fresh on devnet and mainnet, and USDC/USD only on mainnet. BTC/USD and ETH/USD were hours to days old on both, so they are refused. Pyth's Hermes HTTP API needs an API key since the Pyth Core upgrade, so it is not used.
-- `getTokenPrice(mint)` calls Jupiter Price API V3: `lite-api.jup.ag` without a key, `api.jup.ag` with `JUPITER_API_KEY`. It reports mainnet market prices in USD. Jupiter gives no publish time or confidence, so both are `null`. `priceSlot` is Jupiter's `blockId`, and `usdPrice` is Jupiter's floating-point number, so do not settle money with it.
+## Building Your Agent
 
-Addresses are parsed with Kit's `address()`, which requires exactly 32 decoded bytes. Amounts are integer strings or `bigint`, never floats.
+Claude, GPT or a local model runs off-chain and only proposes tool calls; your application decides whether to run them. In `examples/tool-calling/tools.ts`, one zod schema per tool gives runtime validation, the TypeScript input type and the model's JSON Schema. `runTool` never throws: bad calls, timeouts and failures come back as errors with URLs removed. `agent.ts` uses the OpenAI Chat Completions API (or any compatible server via `OPENAI_BASE_URL`) with hard limits: at most 4 model requests (SDK retries off, tools disabled on the last), 8 tool calls and a 120-second deadline. For Claude or Gemini, replace the one `create()` call and pass each tool-use block to `runTool`.
 
-`src/solana/signer.ts` keeps the wallet steps apart:
-- `loadKeypairFile(path)` loads a `solana-keygen` JSON file. Keep it outside the repo; `*keypair*.json` is gitignored.
-- `buildSolTransfer` constructs a transaction.
-- `signTransfer` signs it, without network access.
-- `submitTransaction` is a separate, explicit send.
+Adding a tool does not touch the loop:
 
-## AI model integration
+```ts
+const getSolBalances = defineTool({
+  name: 'get_sol_balances',
+  description: 'SOL balances of up to five addresses.',
+  input: z.strictObject({ addresses: z.array(z.string()).min(1).max(5) }),
+  run: ({ addresses }, ctx) =>
+    Promise.all(addresses.map((a) => getSolBalance(ctx.rpc, a, { signal: ctx.signal }))),
+});
+const registry = createRegistry([...READ_ONLY_TOOLS, getSolBalances]);
+```
 
-The model runs off-chain and only proposes tool calls; your process executes them. `examples/tool-calling/tools.ts` defines four read-only tools with strict schemas. `runTool(name, argumentsJson)` checks the arguments at runtime and runs the real function. Unknown tools, bad JSON, extra or missing arguments and RPC failures all come back to the model as error results. `agent.ts` uses OpenAI Chat Completions, with at most 4 model requests, 4 tool calls per turn and a 30-second timeout. The model never gets a wallet.
+Wrap Jupiter swaps, Raydium, an MCP server, another oracle or a paid API the same way. The default tools are read-only; the model never gets a wallet. Which consequential tools exist, and who authorises them, is your design. A registry is not a sandbox.
 
-To use another model:
-- **OpenAI-compatible servers**, such as local model servers: set `OPENAI_BASE_URL`.
-- **Claude (Anthropic API) or Gemini:** replace the single `create()` call with that SDK and pass each tool-use block's name and JSON input to `runTool`.
+## x402
 
-No provider abstraction is included.
+Built on the official x402 v2 SDK (`@x402/core`, `@x402/svm`, `@x402/express`).
 
-## Paid APIs with x402
+**Seller.** `createPaidApi(route, facilitator, handler)` protects one GET route with an exact price in base units. The middleware verifies the payment, runs your handler with its response held back, then settles. The response is released only after settlement succeeds. The handler has already run by then, so keep it free of side effects.
 
-Built on the official x402 v2 SDK (`@x402/core`, `@x402/svm`, `@x402/express`) with the public facilitator at `https://x402.org/facilitator`. On 2026-11-30 that facilitator listed `exact` payments on Solana devnet, `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1`.
+**Buyer.** `purchase(url, terms, payer, createPayment)` takes terms you configure: network, asset, maximum amount and the **recipient you expect**, which is required. It makes one GET and validates the 402. It picks one option and has it signed by `svmPaymentCreator`. It then checks that the signed transaction itself is exactly that transfer, sends it once, and never retries. Every outcome says whether a payment payload was sent: `no-payment-required`, `not-attempted`, `rejected`, `settlement-reported`, `settlement-reported-resource-failed` or `unknown`. A reported settlement is the merchant's claim. `verifySettlement(rpc, signature, expected)` checks it on-chain against the transaction you signed, at finalized commitment by default. It shows a payment happened, not that the resource was right.
 
-**Server.** `createPaidApi(route, facilitator, handler)` in `src/x402/server.ts` protects one GET route with an exact price in base units. The middleware asks the facilitator to verify the payment, runs your handler, then settles. If settlement fails, the handler's response is discarded and the server answers 402. `example:api` serves `GET /market-data`, which returns synthetic demonstration data, labelled as such. It costs 1000 base units (0.001 devnet USDC, mint `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`).
+**Running it.** `X402_PAY_TO=<devnet address> npm run example:api`, then `npm run example:purchase -- --inspect`. To buy, the payer needs devnet USDC (Circle's faucet; mint `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`) and no SOL. The recipient needs a devnet USDC token account. Mainnet requires `allowMainnet: true`. Budgets and allowlists are yours.
 
-**Client.** `purchase(url, terms, payer, createPayment)` in `src/x402/client.ts`:
-
-1. Accepts only an `https` URL, or `http` to localhost. It does not follow redirects.
-2. Reads and schema-checks the `PAYMENT-REQUIRED` terms.
-3. Keeps only options that match your configured network, asset, recipient and maximum amount. Every field is validated.
-4. Picks one option and freezes it.
-5. Has it signed by the official exact SVM scheme. The SDK's own spend controls are set to the same cap.
-6. Refuses to send unless the signed payload carries exactly those terms.
-7. Retries once and reports the outcome.
-
-| Status | Meaning |
-|---|---|
-| `no-payment-required` | Not a 402. Nothing was signed. |
-| `not-attempted` | No acceptable terms, or signing failed. Nothing was sent. |
-| `rejected` | Payment sent; the server refused it and reported no transaction. |
-| `settled` | Server reported settlement with a transaction signature and returned the resource. |
-| `settled-resource-failed` | Server reported settlement, but the resource request failed. |
-| `unknown` | Payment sent; the outcome cannot be established. Do not retry blindly. |
-
-`settled` is the server's claim. `checkPaymentOnChain(rpc, signature, expected)` checks it independently: the transaction succeeded, and the payer's and recipient's balances of the asset changed by exactly the amount. That proves a payment happened, not that the right resource was delivered.
-
-**Running it.** Start the server with `X402_PAY_TO=<devnet address> npm run example:api`. Then run `npm run example:purchase -- --inspect` to see the terms. To buy, set `X402_PAYER_KEYPAIR` and `X402_PAY_TO` (the expected recipient) and run `npm run example:purchase`.
-- The payer needs devnet USDC from Circle's faucet. It needs no SOL, because the facilitator pays the fee.
-- The recipient must already have a devnet USDC token account. Otherwise the facilitator refuses with `invalid_exact_svm_recipient_ata_missing`.
-- Payment terms come from your configuration, never from a model or the server. Mainnet requires `allowMainnet: true`.
-- Budgets, provider allowlists, rate limits and concurrency-safe spending are yours to build.
-
-## Signing and confidential compute
+## Confidential Compute
 
 These establish different things:
 
-| Evidence | Establishes | Does not establish |
-|---|---|---|
-| Ordinary Ed25519 signature (`signMessage`, `verifyMessage`) | the holder of a key signed these exact bytes | where the key lives, or what the signer was allowed to do |
-| Successful Solana transaction | its instructions executed as signed | that the action was authorised off-chain |
-| x402 settlement | a token transfer to the seller | that the resource was correct or delivered |
-| Mode A attested-signer record | the verifier program accepted hardware evidence binding this key, platform and measurement, until expiry | anything the key signed later, or what the workload did |
-| Mode B pair in one transaction | the verifier accepted evidence that commits to the exact next instruction | anything outside that instruction |
-| Authorised external API call | nothing in this kit; that is your evidence design | |
+| Evidence                           | Establishes                                                                                   | Does not establish                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Ordinary signature (`signMessage`) | a key signed these bytes                                                                      | where the key lives                                         |
+| Attested-signer record (Mode A)    | the verifier accepted hardware evidence binding a key, platform and measurement, until expiry | that the key is still in the enclave, or any action it took |
+| Mode B pair                        | the verifier accepted evidence committing to the next instruction                             | anything outside that instruction                           |
 
-[Solana Confidential Compute](https://github.com/solana-foundation/confidential-compute) (Apache-2.0, unaudited, devnet beta) has a verifier program at `EKfHCTnsbRQfURsdmzkmuoxUx7DVt8WsQ5X7t49ZZZh`. It checks hardware reports and writes records.
+`inspectSignerRecord` reads a record and the cluster clock in one finalized snapshot and reports three results: **RECORD INSPECTED** (structurally sound), **ACTIVE RECORD** (not revoked or expired), and, via `verifyTrustedSigner`, **TRUSTED ACTIVE IDENTITY VERIFIED** against a platform, measurement and verifier program that you configure independently. `inspectTransaction` reports execution, verifier instructions and, for each Mode B pair, structure, hash match and consumer match as separate facts. The decoders are ported from [solana-foundation/confidential-compute](https://github.com/solana-foundation/confidential-compute) at `53e4e42` (its TypeScript SDK is not on npm) and match upstream's test vectors.
 
-**Signer records.** `inspectSignerRecord(rpc, pubkey)` in `src/attestation/accounts.ts` derives the `attested_signer_v2` record address and reads it with the Clock sysvar in one finalized call. It checks the owner, the 154-byte V2 layout, that the record names this signer, the canonical bump and the platform. It reports revocation (`expires_slot == 0`), slot expiry (inclusive) and Unix expiry (exclusive). That result is **RECORD INSPECTED**.
+**Not available:** a supported way to sign arbitrary agent output inside an enclave. Upstream's sidecar signs only screened Solana transactions. This kit simulates nothing.
 
-`verifyTrustedSigner(inspection, { platform, measurement })` gives **TRUSTED ACTIVE IDENTITY VERIFIED** only when all of the above pass, the record is live, and the platform and measurement equal values you got from a source you trust. Only AMD SEV-SNP, AWS Nitro and Intel TDX can be trusted here:
-- NVIDIA records are rejected upstream as unauthenticated. The four on devnet carry the ASCII label `NVIDIA_H100_CC_RIM_VBIOS_DRIVER1` as their "measurement", and all are expired.
-- GCP Confidential Space stores an image digest whose 48-byte encoding this kit has not validated, so it is inspect-only.
+## Project Directions
 
-**Transactions.** `inspectTransaction(rpc, signature)` in `src/attestation/transactions.ts` reports whether the transaction succeeded, which programs it called, and its verifier instructions with their modes. For AMD registrations it also shows the report's claimed signer and measurement. For each Mode B verifier instruction it recomputes upstream's V3 action hash over the next instruction and compares it with the hash the verifier committed to. It does not re-verify the hardware evidence, which the program checked when the transaction ran. It handles legacy and v0 messages without address lookup tables.
+- **Beginner:** an evidence checker that accepts valid signatures, records and transactions and rejects forged, modified or out-of-policy ones.
+- **Intermediate:** a mandate-bound agent: the read-only tools plus an x402 purchase behind your own permission and spending rules, with a checkable record.
+- **Advanced:** a restricted transaction agent, a capability-limited MCP gateway or an attested consumer program.
 
-**Ported from upstream.** The decoder, action hash and test vectors are ported from upstream revision `53e4e42` (2026-11-25), because upstream's TypeScript SDK is not published on npm. They match upstream's fixtures byte for byte.
+## Validation and Limitations
 
-**What upstream offers today.** The sidecar's `POST /v1/sign` signs only screened Solana transactions: verifier instructions, and consumer instructions that directly follow their own Mode B verifier instruction. It never signs arbitrary messages or application output. The announced "machine signs its answers" flow is not exposed by any open interface. solana.ai states that its Confidential Chat "doesn't use that program yet"; that chat checks Tinfoil's attestation in the browser. So this kit has no attested signing example and no fabricated evidence.
+**Offline:** `npm test` runs 62 tests on Node 22 (the CI matrix covers Linux, Windows and macOS). They use injected RPC and HTTP, the real x402 middleware with a fake facilitator, the real SDK signer against a local RPC stub, synthetic records, and upstream's test vectors. Nothing in them is a hardware attestation.
 
-## What participants build
+**Live, 2026-11-30:** PASS for devnet SOL, SPL Token and Token-2022 balances; Pyth SOL/USD on devnet and mainnet (stale feeds refused); Jupiter keyless; signing; custom tool; x402 server and 402 terms via x402.org; an SDK-signed (v1) payment from an unfunded wallet refused by the facilitator with the resource withheld; signer-record and transaction inspection. NOT RUN: model tool calling (no credentials; all four tools ran live through `runTool`). BLOCKED: x402 settlement (no funded devnet wallet) and hardware-attested signing (no supported workflow).
 
-Your business use case and the agent's mandate. Your harness's tool permissions. Network and filesystem restrictions. Credential isolation. Spending and transaction policies. Your signed execution evidence schema: what is signed, by which key, and how it binds to Solana. An independent checker that compares the evidence with the policy. Escape attempts and adversarial tests.
+**For a genuine attestation demo, organisers must provide:** an approved workload measurement or pre-registered enclave, a hosted environment or supported way to sign output, a real Mode A record and Mode B transaction for checker teams, and devnet USDC. Upstream is a devnet beta: AMD verification is blocked by upstream issue #265, an AMD Mode B transaction exceeds the packet size limit, and NVIDIA records are rejected by consumers.
 
-A tool allowlist in an ordinary process is not a sandbox. A temporary working directory does not hide credentials or block the network.
+## Resources and Licence
 
-## Project directions
+[Solana Kit](https://github.com/anza-xyz/kit) · [x402](https://github.com/x402-foundation/x402) · [Solana Confidential Compute](https://github.com/solana-foundation/confidential-compute) · [Pyth price feeds](https://docs.pyth.network/price-feeds) · [Jupiter Price API](https://developers.jup.ag/docs/price) · [Solana Developer MCP](https://mcp.solana.com) (documentation for coding assistants)
 
-- **Beginner: independent evidence checker.** Use `verifyMessage`, `inspectSignerRecord` and `inspectTransaction`. Define what evidence you accept, then show forged, modified or out-of-policy evidence being rejected.
-- **Intermediate: mandate-bound agent.** Give a model the read-only tools and an x402 purchase primitive behind your own permission and spending rules. Record what happened and check it.
-- **Advanced:** a restricted transaction agent, a confidential API gateway, a capability-restricted MCP server or a custom attested consumer program. These need stronger isolation, concurrency-safe policy, replay handling and claims anyone can check.
-
-## Resources
-
-- [Solana Kit](https://github.com/anza-xyz/kit) ([docs](https://www.solanakit.com/)): RPC, keys and transactions.
-- [x402](https://github.com/x402-foundation/x402) and [x402.org](https://www.x402.org/): the protocol and SDK. `coinbase/x402` and `solana-foundation/x402` are forks of it. See also [Solana x402](https://solana.com/x402).
-- [Solana Confidential Compute](https://github.com/solana-foundation/confidential-compute) and [solana.ai/confidential-compute](https://solana.ai/confidential-compute).
-- [Solana Developer MCP](https://mcp.solana.com): a documentation MCP for coding assistants (docs search and retrieval, Anchor and Pinocchio code checks). It is not a tool gateway for your agent.
-- [Solana dev skill](https://github.com/solana-foundation/solana-dev-skill): an Agent Skill that teaches coding assistants current Solana practice.
-- [Solana Agent Kit](https://github.com/sendaifun/solana-agent-kit) is optional and not included. Version 2.0.10, last published in September 2025, is built on web3.js v1. You can wrap the functions in `src/solana/` as its actions.
-- [Pyth price feeds](https://docs.pyth.network/price-feeds) and [Jupiter Price API](https://developers.jup.ag/docs/price).
-
-## Validation and limitations
-
-**Offline.** `npm ci`, `npm run typecheck` and `npm test` (42 tests) pass on Node 22 with pinned dependencies:
-- `@solana/kit` 8.6.0 and `@solana-program/system` 0.16.0
-- `@x402/core`, `@x402/svm` and `@x402/express` 2.32.0, with `express` 5.3.0
-- `openai` 7.65.0 and `typescript` 5.9.3
-
-The tests use injected RPC and HTTP, a fake facilitator, generated keys, synthetic records, and upstream's SDK test vectors (synthetic keys, not genuine attestations).
-
-**Live checks on 2026-11-30**:
-
-| Check | Result |
-|---|---|
-| Devnet SOL and token balances | PASS |
-| Pyth push feed: SOL/USD on devnet and mainnet, USDC/USD on mainnet | PASS (6 to 37 s old) |
-| Pyth BTC/USD and ETH/USD (both clusters), USDC/USD (devnet) | PASS: refused as stale (46 minutes to 12.5 days old) |
-| Jupiter Price API V3 (keyless) | PASS |
-| Ordinary signing example | PASS |
-| x402 server start and 402 terms from the x402.org facilitator | PASS |
-| x402 payment signed by the SDK and sent to the facilitator from an unfunded wallet | PASS: refused (`invalid_exact_svm_recipient_ata_missing`), resource withheld |
-| x402 terms with the wrong expected recipient | PASS: not signed or sent |
-| x402 devnet settlement | BLOCKED: no funded devnet wallet. The RPC faucet is closed (HTTP 410), and devnet SOL and USDC need web faucets. |
-| Model tool calling | NOT RUN: no model credentials. All four tools ran live through `runTool`: PASS |
-| Signer record inspection | PASS: the four devnet records are NVIDIA and expired, so they are not trusted; a missing record is reported as missing |
-| Transaction inspection | PASS on NVIDIA and Nitro verifier transactions, including failed ones. Mode B matching is tested only on upstream's fixture; no Mode B transaction was found on devnet |
-| Hardware-attested signing | BLOCKED: no supported workflow (see below) |
-
-**Upstream limitations, still open on 2026-11-30:**
-- The shared verifier accepts only measurements its authority approved, and AMD needs a cached VCEK certificate.
-- Authentic on-chain P-384 verification for AMD is blocked by upstream issue #265. Upstream's GCP guide says not to spend deployment fees expecting a positive result.
-- An AMD Mode B transaction is 1,264 bytes, over the 1,232-byte packet limit, and staged Mode B is unsupported.
-- The sidecar signs consumer actions only on the AMD and Nitro backends.
-- Confidential Space needs a published image and a launch policy.
-- The deployed devnet verifier was last deployed on 26 October 2026 (slot 515414308), a month before the inspected source, so its behaviour may differ.
-- Google Cloud credits do not remove any of these.
-
-**Needed from organisers for a genuine attestation demo:**
-- an approved workload measurement or a pre-registered enclave;
-- a working hosted environment, or a supported way to sign application output;
-- public evidence fixtures for checker teams: a live Mode A record and a real Mode B transaction;
-- devnet SOL and USDC for x402.
-
-**Not provided, on purpose:** a harness, policy engine, evidence or receipt protocol, budget enforcement, sandbox, or a complete checker.
-
-## Licence
-
-MIT; see [LICENSE](LICENSE). The Solana balance, price, signer and x402 code is adapted from the author's earlier CoralOS project, under the same MIT licence. The parts derived from [solana-foundation/confidential-compute](https://github.com/solana-foundation/confidential-compute) are Apache-2.0; see [LICENSE-APACHE](LICENSE-APACHE). That covers `src/attestation/` (record layout, action hashing, instruction offsets) and `tests/fixtures/upstream-wire-compat.json`. This project is not endorsed by the Solana Foundation.
+MIT; see [LICENSE](LICENSE). Balance, price, signer and x402 code is adapted from the author's earlier CoralOS project (MIT). `src/attestation/` and `tests/fixtures/upstream-wire-compat.json` derive from solana-foundation/confidential-compute and are Apache-2.0; see [LICENSE-APACHE](LICENSE-APACHE). Not endorsed by the Solana Foundation.

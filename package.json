@@ -8,11 +8,13 @@
     "node": ">=22.16.0"
   },
   "scripts": {
+    "format": "npx --yes prettier@3.10.1 --write .",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.ts",
     "example:balance": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/solana/balance.ts",
     "example:price": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/solana/price.ts",
     "example:tools": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/tool-calling/agent.ts",
+    "example:custom-tool": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/tool-calling/custom-tool.ts",
     "example:message": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/signing/message.ts",
     "example:api": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/paid-api/server.ts",
     "example:purchase": "node --experimental-strip-types --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/paid-api/purchase.ts",
@@ -26,7 +28,8 @@
     "@x402/express": "2.32.0",
     "@x402/svm": "2.32.0",
     "express": "5.3.0",
-    "openai": "7.65.0"
+    "openai": "7.65.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/express": "5.0.6",

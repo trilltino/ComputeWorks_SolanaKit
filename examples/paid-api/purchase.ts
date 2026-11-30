@@ -1,47 +1,86 @@
 // npm run example:purchase              buy the resource (signs a devnet USDC payment)
 // npm run example:purchase -- --inspect print the 402 terms and stop; nothing is signed
 //
-// The payment terms come from this file and the environment, never from the server
-// or a model. Configure them before running.
+// Payment terms come from this file and the environment, never from the server or a
+// model. X402_PAY_TO is the recipient you expect; the purchase refuses any other.
 import { decodePaymentRequiredHeader } from '@x402/core/http';
-import { createRpc } from '../../src/solana/rpc.ts';
-import { loadKeypairFile } from '../../src/solana/signer.ts';
+import { createRpc, getClusterNetwork, loadKeypairFile, safeErrorMessage } from '../../src/solana/index.ts';
 import {
-  checkPaymentOnChain, checkResourceUrl, checkTerms, purchase, svmPaymentCreator, DEVNET_USDC, SOLANA_DEVNET, type PaymentTerms,
+  checkResourceUrl,
+  checkTerms,
+  purchase,
+  svmPaymentCreator,
+  verifySettlement,
+  DEVNET_USDC,
+  MAX_HEADER_BYTES,
+  SOLANA_DEVNET,
+  type PaymentTerms,
 } from '../../src/x402/client.ts';
 
-const url = checkResourceUrl(process.env.X402_RESOURCE_URL || 'http://localhost:4021/market-data');
-
-if (process.argv.includes('--inspect')) {
+async function inspect(url: URL) {
   const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
+  await res.body?.cancel();
   const header = res.headers.get('PAYMENT-REQUIRED');
   console.log(`HTTP ${res.status}`);
-  console.log(header ? JSON.stringify(decodePaymentRequiredHeader(header), null, 2) : 'No PAYMENT-REQUIRED header');
-  process.exit(0);
+  console.log(
+    header && header.length <= MAX_HEADER_BYTES
+      ? JSON.stringify(decodePaymentRequiredHeader(header), null, 2)
+      : 'No usable PAYMENT-REQUIRED header',
+  );
 }
 
-const keypairPath = process.env.X402_PAYER_KEYPAIR;
-if (!keypairPath) {
-  console.error('Set X402_PAYER_KEYPAIR to a solana-keygen JSON file for a devnet wallet holding devnet USDC.');
-  process.exit(1);
+async function buy(url: URL) {
+  const keypairPath = process.env.X402_PAYER_KEYPAIR;
+  const payTo = process.env.X402_PAY_TO;
+  if (!keypairPath || !payTo) {
+    throw new Error(
+      'Set X402_PAYER_KEYPAIR (a devnet wallet holding devnet USDC) and X402_PAY_TO (the recipient you expect)',
+    );
+  }
+  const config: PaymentTerms = {
+    network: SOLANA_DEVNET,
+    asset: process.env.X402_ASSET || DEVNET_USDC,
+    payTo,
+    maxAmount: process.env.X402_MAX_AMOUNT || '1000',
+  };
+  const terms = checkTerms(config);
+
+  // The SDK builds the payment against this RPC: make sure it is the payment's cluster.
+  const rpcUrl = process.env.SOLANA_RPC_URL || undefined;
+  const rpc = createRpc(rpcUrl);
+  if ((await getClusterNetwork(rpc)) !== terms.network) throw new Error('SOLANA_RPC_URL is not a devnet RPC');
+
+  const payer = await loadKeypairFile(keypairPath);
+  const result = await purchase(url, config, payer.address, svmPaymentCreator(payer, terms, rpcUrl));
+  console.log(JSON.stringify(result, null, 2));
+  if (result.status !== 'settlement-reported') {
+    process.exitCode = 1;
+    return;
+  }
+  // Settlement so far is the merchant's claim. Check it on-chain against what we signed.
+  const check = await verifySettlement(
+    rpc,
+    result.settlement.transaction,
+    {
+      payer: payer.address,
+      payTo: terms.payTo,
+      asset: terms.asset,
+      amount: result.terms.amount,
+      signedTransaction: result.signedTransaction,
+    },
+    { commitment: 'confirmed', timeoutMs: 30_000 },
+  );
+  for (const c of check.checks) console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.name}: ${c.detail}`);
+  console.log(
+    `Settlement ${check.verified ? 'verified' : 'NOT verified'} at ${check.commitment} commitment.`,
+  );
+  if (!check.verified) process.exitCode = 1;
 }
-const terms: PaymentTerms = {
-  network: SOLANA_DEVNET,
-  asset: process.env.X402_ASSET || DEVNET_USDC,
-  maxAmount: process.env.X402_MAX_AMOUNT || '1000',
-  ...(process.env.X402_PAY_TO ? { payTo: process.env.X402_PAY_TO } : {}),
-};
-if (!terms.payTo) console.warn('X402_PAY_TO is not set: any recipient within the other terms will be paid.');
 
-const payer = await loadKeypairFile(keypairPath);
-const result = await purchase(url, terms, payer.address, svmPaymentCreator(payer, checkTerms(terms), process.env.SOLANA_RPC_URL || undefined));
-console.log(JSON.stringify(result, null, 2));
-
-if (result.status === 'settled' && result.settlement && result.terms) {
-  const onChain = await checkPaymentOnChain(createRpc(), result.settlement.transaction,
-    { payer: payer.address, payTo: result.terms.payTo, asset: result.terms.asset, amount: result.terms.amount });
-  for (const c of onChain.checks) console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.name}: ${c.detail}`);
-  if (!onChain.ok) process.exitCode = 1;
-} else {
+try {
+  const url = checkResourceUrl(process.env.X402_RESOURCE_URL || 'http://localhost:4021/market-data');
+  await (process.argv.includes('--inspect') ? inspect(url) : buy(url));
+} catch (error) {
+  console.error('Purchase example failed:', safeErrorMessage(error));
   process.exitCode = 1;
 }

@@ -1,16 +1,32 @@
-// Offline: ordinary Ed25519 signing, keypair loading, and transfer construction/signing
-// without submission. Keys are generated per test; none is hardware-backed.
+// Offline: ordinary Ed25519 signing, keypair loading, and transaction build, sign,
+// submit and confirm as separate steps. Keys are generated per test; none is hardware-backed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getAddressDecoder, getTransactionDecoder } from '@solana/kit';
-import { buildSolTransfer, generateDevKey, loadKeypairFile, signMessage, signTransfer, verifyMessage } from '../src/solana/signer.ts';
-import { fakeRpc } from './helpers.ts';
+import {
+  getAddressDecoder,
+  getTransactionDecoder,
+  signature as toSignature,
+  type MessagePartialSigner,
+} from '@solana/kit';
+import {
+  buildSolTransfer,
+  confirmTransaction,
+  generateDevKey,
+  loadKeypairFile,
+  signMessage,
+  signTransaction,
+  submitTransaction,
+  verifyMessage,
+} from '../src/solana/signer.ts';
+import { BLOCKHASH, fakeRpc, type Call } from './helpers.ts';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
+const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+const MAINNET_GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 
 test('signature verifies only for the exact bytes and the signing key', async () => {
   const key = await generateDevKey();
@@ -27,36 +43,211 @@ test('signature verifies only for the exact bytes and the signing key', async ()
   await assert.rejects(verifyMessage('1'.repeat(31), message, signature), TypeError);
 });
 
-test('loads a solana-keygen JSON keypair and rejects malformed files', async () => {
+test('message signing works through any Kit message signer, not only key pairs', async () => {
+  const key = await generateDevKey();
+  const external: MessagePartialSigner = { address: key.address, signMessages: (m) => key.signMessages(m) };
+  const signature = await signMessage(external, bytes('hello'));
+  assert.equal(await verifyMessage(key.address, bytes('hello'), signature), true);
+  const silent: MessagePartialSigner = { address: key.address, signMessages: async (m) => m.map(() => ({})) };
+  await assert.rejects(signMessage(silent, bytes('hello')), /no signature/);
+});
+
+test('keypair files: solana-keygen format, matching halves, nothing echoed', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cw-key-'));
-  try {
+  const key = () => {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-    const secret = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32);
-    const pub = publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
+    return {
+      secret: [...privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32)],
+      pub: [...publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)],
+    };
+  };
+  try {
+    const a = key();
+    const b = key();
     const good = join(dir, 'good.json');
-    writeFileSync(good, JSON.stringify([...secret, ...pub]));
-    assert.equal((await loadKeypairFile(good)).address, getAddressDecoder().decode(pub));
-    for (const [name, content] of [['short', [...secret]], ['range', [...secret, ...pub].map((b, i) => (i === 0 ? 256 : b))], ['object', { secret: [] }]] as const) {
+    writeFileSync(good, JSON.stringify([...a.secret, ...a.pub]));
+    assert.equal((await loadKeypairFile(good)).address, getAddressDecoder().decode(Uint8Array.from(a.pub)));
+    const cases: [string, string, RegExp][] = [
+      ['short', JSON.stringify(a.secret), /64 bytes/],
+      ['range', JSON.stringify([256, ...a.secret.slice(1), ...a.pub]), /64 bytes/],
+      ['object', JSON.stringify({ secret: [] }), /64 bytes/],
+      ['mismatched', JSON.stringify([...a.secret, ...b.pub]), /matching/],
+      ['not-json', `SECRET-${a.secret.join(',')}`, /not valid JSON/],
+      ['huge', JSON.stringify(Array(2000).fill(1)), /too large/],
+    ];
+    for (const [name, content, pattern] of cases) {
       const p = join(dir, `${name}.json`);
-      writeFileSync(p, JSON.stringify(content));
-      await assert.rejects(loadKeypairFile(p));
+      writeFileSync(p, content);
+      await assert.rejects(
+        loadKeypairFile(p),
+        (e: Error) =>
+          pattern.test(e.message) &&
+          !e.message.includes('SECRET') &&
+          !e.message.includes(String(a.secret[0])),
+        name,
+      );
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('transfer is constructed and signed without being sent', async () => {
-  const calls: { method: string; params: unknown[] }[] = [];
-  const rpc = fakeRpc({ getLatestBlockhash: () => ({ context: { slot: 1n }, value: { blockhash: '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi', lastValidBlockHeight: 100n } }) }, calls);
+const blockhashRpc = (calls: Call[], extra: Record<string, (p: unknown[]) => unknown> = {}) =>
+  fakeRpc(
+    {
+      getLatestBlockhash: () => ({
+        context: { slot: 1n },
+        value: { blockhash: BLOCKHASH, lastValidBlockHeight: 100n },
+      }),
+      ...extra,
+    },
+    calls,
+  );
+
+test('transfer is built and signed without being sent; amounts and recipients are validated', async () => {
+  const calls: Call[] = [];
+  const rpc = blockhashRpc(calls);
   const from = await generateDevKey();
   const to = (await generateDevKey()).address;
-  const signed = await signTransfer(await buildSolTransfer(rpc, from, to, 5000n));
-  assert.deepEqual(calls.map((c) => c.method), ['getLatestBlockhash']);
-  const { messageBytes } = getTransactionDecoder().decode(Buffer.from(signed.wireBase64, 'base64'));
-  const sig = signed.transaction.signatures[from.address];
+  const signed = await signTransaction(await buildSolTransfer(rpc, from, to, 5000n));
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ['getLatestBlockhash'],
+  ); // no implicit broadcast
+  assert.equal(signed.lastValidBlockHeight, 100n);
+  const { messageBytes, signatures } = getTransactionDecoder().decode(
+    Buffer.from(signed.wireBase64, 'base64'),
+  );
+  const sig = signatures[from.address];
   assert.ok(sig);
   assert.equal(await verifyMessage(from.address, Uint8Array.from(messageBytes), sig), true);
-  await assert.rejects(buildSolTransfer(rpc, from, to, 0n), RangeError);
+  assert.ok((await buildSolTransfer(rpc, from, to, '5000')).instructions.length === 1);
+  for (const bad of [0n, -1n, 2n ** 64n, 1.5, 5000]) {
+    await assert.rejects(buildSolTransfer(rpc, from, to, bad as bigint), Error, String(bad));
+  }
   await assert.rejects(buildSolTransfer(rpc, from, '1'.repeat(33), 1n), TypeError);
+});
+
+test('submission: refuses mainnet by default, sends once, checks the returned signature', async () => {
+  const from = await generateDevKey();
+  const signed = await signTransaction(
+    await buildSolTransfer(blockhashRpc([]), from, (await generateDevKey()).address, 1n),
+  );
+  const rpcOn = (genesis: string, send: () => unknown, calls: Call[]) =>
+    fakeRpc({ getGenesisHash: () => genesis, sendTransaction: send }, calls);
+
+  const mainnetCalls: Call[] = [];
+  await assert.rejects(
+    submitTransaction(
+      rpcOn(MAINNET_GENESIS, () => signed.signature, mainnetCalls),
+      signed,
+    ),
+    /mainnet/,
+  );
+  assert.deepEqual(
+    mainnetCalls.map((c) => c.method),
+    ['getGenesisHash'],
+  );
+  assert.equal(
+    await submitTransaction(
+      rpcOn(MAINNET_GENESIS, () => signed.signature, []),
+      signed,
+      { allowMainnet: true },
+    ),
+    signed.signature,
+  );
+
+  const calls: Call[] = [];
+  assert.equal(
+    await submitTransaction(
+      rpcOn(DEVNET_GENESIS, () => signed.signature, calls),
+      signed,
+    ),
+    signed.signature,
+  );
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ['getGenesisHash', 'sendTransaction'],
+  );
+
+  const failing: Call[] = [];
+  await assert.rejects(
+    submitTransaction(
+      rpcOn(
+        DEVNET_GENESIS,
+        () => {
+          throw new Error('blockhash not found');
+        },
+        failing,
+      ),
+      signed,
+    ),
+  );
+  assert.equal(failing.filter((c) => c.method === 'sendTransaction').length, 1); // never retried
+  await assert.rejects(
+    submitTransaction(
+      rpcOn(DEVNET_GENESIS, () => '1'.repeat(88), []),
+      signed,
+    ),
+    /not the submitted transaction/,
+  );
+});
+
+test('confirmation uses the signed lifetime and reports confirmed, failed, expired or unknown', async () => {
+  const signed = {
+    signature: toSignature(
+      '5xK9mF3jQWXbT8h2Ndi4LVfVYzc3eeK6dNJj4tKD5vhqRq5aG3JYtJUTBrGxXjmVprJ8x2WgvNHKf9m6cLZmYQe1',
+    ),
+    lastValidBlockHeight: 100n,
+  };
+  const scripted = (statuses: unknown[], heights: bigint[], calls: Call[] = []) => {
+    let i = 0;
+    let j = 0;
+    return fakeRpc(
+      {
+        getSignatureStatuses: () => ({
+          context: { slot: 1n },
+          value: [statuses[Math.min(i++, statuses.length - 1)]],
+        }),
+        getBlockHeight: () => heights[Math.min(j++, heights.length - 1)],
+      },
+      calls,
+    );
+  };
+  const status = (confirmationStatus: string, err: unknown = null) => ({
+    slot: 7n,
+    confirmations: null,
+    err,
+    confirmationStatus,
+  });
+  const calls: Call[] = [];
+  assert.deepEqual(
+    await confirmTransaction(
+      scripted([null, status('processed'), status('confirmed')], [90n], calls),
+      signed,
+      { pollIntervalMs: 1 },
+    ),
+    { status: 'confirmed', slot: '7' },
+  );
+  assert.ok(!calls.some((c) => c.method === 'getLatestBlockhash'));
+  assert.deepEqual(
+    await confirmTransaction(scripted([status('confirmed'), status('finalized')], [90n]), signed, {
+      commitment: 'finalized',
+      pollIntervalMs: 1,
+    }),
+    { status: 'finalized', slot: '7' },
+  );
+  const failed = await confirmTransaction(
+    scripted([status('confirmed', { InstructionError: [0, { Custom: 1n }] })], [90n]),
+    signed,
+    { pollIntervalMs: 1 },
+  );
+  assert.equal(failed.status, 'failed');
+  assert.deepEqual(await confirmTransaction(scripted([null], [100n, 101n]), signed, { pollIntervalMs: 1 }), {
+    status: 'expired',
+  });
+  assert.equal(
+    (await confirmTransaction(scripted([null], [50n]), signed, { pollIntervalMs: 5, timeoutMs: 30 })).status,
+    'unknown',
+  );
 });

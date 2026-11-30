@@ -1,147 +1,499 @@
-// Offline: addresses, exact amounts, balances, prices. RPC and HTTP are faked; no network.
+// Offline: validation, balances and prices. RPC and HTTP are faked; no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatUnits, parseAddress, parseBaseUnits } from '../src/solana/rpc.ts';
+import { address } from '@solana/kit';
 import { getSolBalance, getTokenBalances, TOKEN_PROGRAMS } from '../src/solana/balances.ts';
+import { getTokenPrice, JUPITER_PRICE_URL } from '../src/solana/jupiter.ts';
 import {
-  decodePriceUpdateV2, getOraclePrice, getTokenPrice, pythFeedAddress, PYTH_FEEDS, PYTH_RECEIVER_PROGRAM, StalePriceError, JUPITER_PRO_URL,
-} from '../src/solana/prices.ts';
-import { account, clockBytes, fakeRpc } from './helpers.ts';
+  decodePriceUpdateV2,
+  getOraclePrice,
+  pythFeedAddress,
+  PYTH_FEEDS,
+  PYTH_RECEIVER_PROGRAM,
+  StalePriceError,
+} from '../src/solana/pyth.ts';
+import {
+  accountData,
+  createRpc,
+  decodeBase64,
+  deadline,
+  formatUnits,
+  getClusterNetwork,
+  parseAddress,
+  parseAmount,
+  readClock,
+  safeErrorMessage,
+  SOLANA_NETWORKS,
+  U64_MAX,
+} from '../src/solana/rpc.ts';
+import { account, clockBytes, delay, fakeRpc, SYSVAR, type Call } from './helpers.ts';
 
 const WALLET = 'CKPKJWNdJEqa81x7CkZ14BVPiY6y16Sxs7owznqtWYp5';
 const MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
-const SOL_FEED = PYTH_FEEDS['SOL/USD'] as string;
+const SOL_FEED = PYTH_FEEDS['SOL/USD'];
 
-test('address parsing uses the decoded 32-byte length, not string length', () => {
+test('addresses: decoded 32-byte length, not string length; non-strings rejected', () => {
   assert.equal(parseAddress(WALLET), WALLET);
-  // 31 and 33 leading "1"s are valid base58 and 32-44 chars long, but decode to 31 and 33 bytes.
-  for (const bad of ['1'.repeat(31), '1'.repeat(33), '0'.repeat(32), 'O'.repeat(32), '', 42, null]) {
+  // 31 and 33 leading "1"s are valid base58 and 32-44 characters long, but decode to 31 and 33 bytes.
+  for (const bad of [
+    '1'.repeat(31),
+    '1'.repeat(33),
+    '0'.repeat(32),
+    'O'.repeat(32),
+    '',
+    42,
+    null,
+    undefined,
+    {},
+  ]) {
     assert.throws(() => parseAddress(bad), TypeError);
   }
 });
 
-test('amounts are exact integer strings in base units', () => {
-  assert.equal(parseBaseUnits('0'), 0n);
-  assert.equal(parseBaseUnits('18446744073709551616'), 18446744073709551616n);
-  for (const bad of ['01', '1.5', '-1', '1e6', ' 1', '', 1000, 1n]) assert.throws(() => parseBaseUnits(bad), TypeError);
+test('amounts: u64 base units as canonical strings or bigint; never numbers', () => {
+  assert.equal(parseAmount('0'), 0n);
+  assert.equal(parseAmount(U64_MAX.toString()), U64_MAX);
+  assert.equal(parseAmount(5n), 5n);
+  assert.throws(() => parseAmount((U64_MAX + 1n).toString()), RangeError);
+  assert.throws(() => parseAmount(U64_MAX + 1n), RangeError);
+  assert.throws(() => parseAmount('0', 'amount', { positive: true }), RangeError);
+  assert.throws(() => parseAmount(-1n), RangeError);
+  for (const bad of [
+    '01',
+    '1.5',
+    '-1',
+    '1e6',
+    ' 1',
+    '',
+    '+1',
+    '0x10',
+    1000,
+    1.5,
+    Number.MAX_SAFE_INTEGER + 2,
+    NaN,
+    null,
+  ]) {
+    assert.throws(() => parseAmount(bad), TypeError, String(bad));
+  }
+});
+
+test('formatUnits is exact arbitrary-precision arithmetic', () => {
   assert.equal(formatUnits(1234567n, 6), '1.234567');
   assert.equal(formatUnits(5n, 9), '0.000000005');
   assert.equal(formatUnits(1000n, 3), '1');
   assert.equal(formatUnits(-5n, 2), '-0.05');
-  assert.equal(formatUnits(9007199254740993n, 0), '9007199254740993');
+  assert.equal(formatUnits(U64_MAX * U64_MAX, 0), (U64_MAX * U64_MAX).toString());
   assert.throws(() => formatUnits(1n, 1.5), RangeError);
+});
+
+test('base64 decoding is strict and canonical', () => {
+  assert.deepEqual([...decodeBase64('AQID')], [1, 2, 3]);
+  for (const bad of ['AQI', 'AQ*D', 'AQID====', 'A QID', 'QR==', 42]) {
+    assert.throws(() => decodeBase64(bad), TypeError, String(bad));
+  }
+  assert.throws(() => accountData(['AQID', 'base58']), TypeError);
+  assert.throws(() => accountData('AQID'), TypeError);
+});
+
+test('Clock sysvar: owner and exact size are checked', () => {
+  assert.deepEqual(readClock({ owner: address(SYSVAR), data: clockBytes(9n, 99n) }), {
+    slot: 9n,
+    unixTimestamp: 99n,
+  });
+  assert.throws(() => readClock({ owner: address(WALLET), data: clockBytes(9n, 99n) }), /malformed/);
+  assert.throws(() => readClock({ owner: address(SYSVAR), data: new Uint8Array(39) }), /malformed/);
+  assert.throws(() => readClock({ owner: address(SYSVAR), data: new Uint8Array(48) }), /malformed/);
+  assert.throws(() => readClock(null), /no Clock/);
+});
+
+test('configuration: RPC URLs and timeouts are validated without echoing secrets', async () => {
+  assert.doesNotThrow(() => createRpc());
+  assert.doesNotThrow(() => createRpc('http://127.0.0.1:8899'));
+  for (const url of [
+    'http://rpc.example.com/?api-key=SECRET',
+    'https://user:SECRET@rpc.example.com',
+    'ftp://rpc.example.com',
+    'not a url SECRET',
+  ]) {
+    assert.throws(
+      () => createRpc(url),
+      (e: Error) => e instanceof TypeError && !e.message.includes('SECRET'),
+    );
+  }
+  for (const timeoutMs of [0, -1, 1.5, NaN, Infinity, 600_001]) {
+    assert.throws(() => deadline({ timeoutMs }), RangeError);
+  }
+  assert.equal(
+    safeErrorMessage(new Error('failed https://rpc.example.com/?api-key=SECRET and wss://x.test/k')),
+    'failed [url] and [url]',
+  );
+  assert.equal(
+    await getClusterNetwork(
+      fakeRpc({ getGenesisHash: () => 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG' }),
+    ),
+    SOLANA_NETWORKS.devnet,
+  );
+});
+
+test('callers can cancel operations', async () => {
+  const controller = new AbortController();
+  const calls: Call[] = [];
+  const slow = fakeRpc(
+    {
+      getBalance: async (_p, signal) => {
+        await delay(10_000, signal);
+        return { context: { slot: 1n }, value: 1n };
+      },
+    },
+    calls,
+  );
+  const pending = getSolBalance(slow, WALLET, { signal: controller.signal });
+  controller.abort(new Error('user cancelled'));
+  await assert.rejects(pending);
+  await assert.rejects(getSolBalance(slow, WALLET, { timeoutMs: 20 }));
+  const aborted = AbortSignal.abort();
+  await assert.rejects(getSolBalance(slow, WALLET, { signal: aborted }));
 });
 
 test('SOL balance stays exact above 2^53 lamports', async () => {
   const rpc = fakeRpc({ getBalance: () => ({ context: { slot: 7n }, value: 9007199254740993n }) });
-  assert.deepEqual(await getSolBalance(rpc, WALLET), { address: WALLET, lamports: '9007199254740993', sol: '9007199.254740993', slot: '7' });
+  assert.deepEqual(await getSolBalance(rpc, WALLET), {
+    address: WALLET,
+    lamports: '9007199254740993',
+    sol: '9007199.254740993',
+    slot: '7',
+  });
   await assert.rejects(getSolBalance(rpc, '1'.repeat(31)), TypeError);
+  await assert.rejects(
+    getSolBalance(
+      fakeRpc({
+        getBalance: () => {
+          throw new Error('node is behind');
+        },
+      }),
+      WALLET,
+    ),
+  );
 });
 
-test('RPC failures propagate as errors', async () => {
-  const rpc = fakeRpc({ getBalance: () => { throw new Error('node is behind'); } });
-  await assert.rejects(getSolBalance(rpc, WALLET));
-});
-
-function tokenAccount(owner: string, mint: string, amount: unknown, decimals: unknown, ui: string, type = 'account') {
-  return { pubkey: '6yNun9THHtHWrvk9KAVVmtUDpWhQFsAUtStG7j2makHQ', account: { data: { parsed: { type, info: { owner, mint, tokenAmount: { amount, decimals, uiAmountString: ui } } } } } };
-}
-
-test('token balances cover SPL Token and Token-2022 with exact amounts and decimals', async () => {
-  const calls: { method: string; params: unknown[] }[] = [];
-  const rpc = fakeRpc({
-    getTokenAccountsByOwner: (params) => {
-      const program = (params[1] as { programId: string }).programId;
-      return program === TOKEN_PROGRAMS['spl-token']
-        ? { context: { slot: 10n }, value: [tokenAccount(WALLET, MINT, '806002', 6, '0.806002')] }
-        : { context: { slot: 9n }, value: [tokenAccount(WALLET, '3sJgMz6NUf7zmsNfsgnJH6KKWxQaVkz8frAyKnEMAHy2', '1000', 2, '20.5')] };
+function tokenAccount(
+  o: {
+    owner?: string;
+    mint?: string;
+    amount?: unknown;
+    decimals?: unknown;
+    ui?: string;
+    type?: string;
+    program?: string;
+    pubkey?: string;
+  } = {},
+) {
+  const program = o.program ?? 'spl-token';
+  return {
+    pubkey: o.pubkey ?? '6yNun9THHtHWrvk9KAVVmtUDpWhQFsAUtStG7j2makHQ',
+    account: {
+      owner:
+        program === 'spl-token-2022'
+          ? TOKEN_PROGRAMS['spl-token-2022']
+          : program === 'spl-token'
+            ? TOKEN_PROGRAMS['spl-token']
+            : program,
+      data: {
+        program,
+        parsed: {
+          type: o.type ?? 'account',
+          info: {
+            owner: o.owner ?? WALLET,
+            mint: o.mint ?? MINT,
+            tokenAmount: {
+              amount: o.amount ?? '806002',
+              decimals: o.decimals ?? 6,
+              uiAmountString: o.ui ?? '0.806002',
+            },
+          },
+        },
+      },
     },
-  }, calls);
-  const result = await getTokenBalances(rpc, WALLET);
-  assert.equal(calls.length, 2);
-  assert.equal(result.slot, '9');
-  assert.deepEqual(result.accounts.map((a) => [a.program, a.amount, a.decimals, a.units, a.rpcUiAmountString]), [
-    ['spl-token', '806002', 6, '0.806002', '0.806002'],
-    // A scaled-UI Token-2022 mint: the RPC display amount differs from the raw units.
-    ['spl-token-2022', '1000', 2, '10', '20.5'],
-  ]);
-});
-
-test('token balances reject malformed RPC data instead of trusting it', async () => {
-  for (const bad of [
-    tokenAccount(WALLET, MINT, 806002, 6, '0.8'),         // amount as a number
-    tokenAccount(WALLET, MINT, '1.5', 6, '0.8'),           // fractional base units
-    tokenAccount(WALLET, MINT, '1', 300, '0.8'),           // impossible decimals
-    tokenAccount(WALLET, '1'.repeat(31), '1', 6, '0.8'),   // mint that is not 32 bytes
-    tokenAccount(MINT, MINT, '1', 6, '0.8'),               // owned by someone else
-    tokenAccount(WALLET, MINT, '1', 6, '0.8', 'mint'),     // not a token account
-  ]) {
-    const rpc = fakeRpc({ getTokenAccountsByOwner: () => ({ context: { slot: 1n }, value: [bad] }) });
-    await assert.rejects(getTokenBalances(rpc, WALLET));
-  }
-});
-
-function jsonFetch(body: unknown, status = 200, seen: { url: string; headers: Headers }[] = []): typeof fetch {
-  return async (input, init) => {
-    seen.push({ url: String(input), headers: new Headers(init?.headers) });
-    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   };
 }
 
-test('Jupiter price: validated response, no invented timestamp or confidence', async () => {
-  const seen: { url: string; headers: Headers }[] = [];
-  const mint = 'So11111111111111111111111111111111111111112';
-  const price = await getTokenPrice(mint, { apiKey: 'k', fetch: jsonFetch({ [mint]: { usdPrice: 71.5, blockId: 475556414, createdAt: '2024-06-05T08:55:25.527Z' } }, 200, seen) });
-  assert.equal(price.usdPrice, 71.5);
-  assert.equal(price.priceSlot, '475556414');
-  assert.equal(price.publishTime, null); // createdAt is the token's creation date, not a price time
-  assert.equal(price.confidence, null);
-  assert.ok(seen[0]?.url.startsWith(JUPITER_PRO_URL));
-  assert.equal(seen[0]?.headers.get('x-api-key'), 'k');
-  for (const body of [{}, { [mint]: { usdPrice: '71.5' } }, { [mint]: { usdPrice: -1 } }, [], 'x']) {
-    await assert.rejects(getTokenPrice(mint, { apiKey: 'k', fetch: jsonFetch(body) }));
-  }
-  await assert.rejects(getTokenPrice(mint, { apiKey: 'k', fetch: jsonFetch({}, 500) }), /HTTP 500/);
+const byProgram =
+  (legacy: unknown[], t22: unknown[], slots = [10n, 9n]) =>
+  (params: unknown[]) =>
+    (params[1] as { programId: string }).programId === TOKEN_PROGRAMS['spl-token']
+      ? { context: { slot: slots[0] }, value: legacy }
+      : { context: { slot: slots[1] }, value: t22 };
+
+test('token balances: both programs concurrently, exact amounts, per-program slots, stable order', async () => {
+  const calls: Call[] = [];
+  const rpc = fakeRpc(
+    {
+      getTokenAccountsByOwner: byProgram(
+        [
+          tokenAccount({ mint: MINT, pubkey: '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE' }),
+          tokenAccount({
+            mint: '3sJgMz6NUf7zmsNfsgnJH6KKWxQaVkz8frAyKnEMAHy2',
+            amount: U64_MAX.toString(),
+            decimals: 0,
+            ui: 'x',
+          }),
+        ],
+        [tokenAccount({ program: 'spl-token-2022', amount: '1000', decimals: 2, ui: '20.5' })],
+      ),
+    },
+    calls,
+  );
+  const result = await getTokenBalances(rpc, WALLET);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(result.slots, { 'spl-token': '10', 'spl-token-2022': '9' });
+  assert.deepEqual(
+    result.accounts.map((a) => [a.program, a.mint.slice(0, 4), a.amount, a.units, a.rpcUiAmountString]),
+    [
+      ['spl-token', '3sJg', U64_MAX.toString(), U64_MAX.toString(), 'x'],
+      ['spl-token', '4zMM', '806002', '0.806002', '0.806002'],
+      // A scaled-UI Token-2022 mint: the RPC display amount differs from the raw units.
+      ['spl-token-2022', '4zMM', '1000', '10', '20.5'],
+    ],
+  );
 });
 
-function priceUpdate(o: { feed?: string; level?: number; price?: bigint; conf?: bigint; expo?: number; publish?: bigint } = {}): Uint8Array {
+test('token balances reject malformed or mismatched RPC data', async () => {
+  for (const [name, bad] of [
+    ['fractional base units', tokenAccount({ amount: '1.5' })],
+    ['u64 overflow', tokenAccount({ amount: (U64_MAX + 1n).toString() })],
+    ['impossible decimals', tokenAccount({ decimals: 300 })],
+    ['short mint', tokenAccount({ mint: '1'.repeat(31) })],
+    ['wrong token authority', tokenAccount({ owner: MINT })],
+    ['not a token account', tokenAccount({ type: 'mint' })],
+    ['owned by another program', tokenAccount({ program: WALLET })],
+    ['Token-2022 account in the legacy query', tokenAccount({ program: 'spl-token-2022' })],
+  ] as const) {
+    const rpc = fakeRpc({ getTokenAccountsByOwner: byProgram([bad], []) });
+    await assert.rejects(getTokenBalances(rpc, WALLET), Error, name);
+  }
+});
+
+test('token balances: one failing program fails the call and cancels the other request', async () => {
+  let otherAborted = false;
+  const rpc = fakeRpc({
+    getTokenAccountsByOwner: async (params, signal) => {
+      if ((params[1] as { programId: string }).programId === TOKEN_PROGRAMS['spl-token']) {
+        throw new Error('rpc error');
+      }
+      try {
+        await delay(5_000, signal);
+      } catch {
+        otherAborted = true;
+      }
+      return { context: { slot: 1n }, value: [] };
+    },
+  });
+  await assert.rejects(getTokenBalances(rpc, WALLET), /rpc error/);
+  await delay(10);
+  assert.equal(otherAborted, true);
+});
+
+function jsonFetch(
+  body: unknown,
+  status = 200,
+  seen: { url: string; headers: Headers }[] = [],
+  headers: Record<string, string> = {},
+): typeof fetch {
+  return async (input, init) => {
+    seen.push({ url: String(input), headers: new Headers(init?.headers) });
+    return new Response(typeof body === 'string' ? body : JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json', ...headers },
+    });
+  };
+}
+
+test('Jupiter: official endpoint, validated response, no invented timestamp or confidence', async () => {
+  const seen: { url: string; headers: Headers }[] = [];
+  const mint = 'So11111111111111111111111111111111111111112';
+  const item = { usdPrice: 71.5, blockId: 475556414, createdAt: '2024-06-05T08:55:25.527Z', decimals: 9 };
+  const price = await getTokenPrice(mint, { apiKey: 'k', fetch: jsonFetch({ [mint]: item }, 200, seen) });
+  assert.deepEqual(
+    [price.usdPrice, price.priceSlot, price.publishTime, price.confidence, price.market],
+    [71.5, '475556414', null, null, 'solana-mainnet'],
+  );
+  assert.ok(seen[0]?.url.startsWith(JUPITER_PRICE_URL));
+  assert.equal(seen[0]?.headers.get('x-api-key'), 'k');
+  await getTokenPrice(mint, { fetch: jsonFetch({ [mint]: item }, 200, seen) });
+  assert.equal(seen[1]?.headers.get('x-api-key'), null);
+  assert.equal(
+    (await getTokenPrice(mint, { fetch: jsonFetch({ [mint]: { ...item, blockId: null } }) })).priceSlot,
+    null,
+  );
+  for (const body of [
+    {},
+    { [mint]: { usdPrice: '71.5' } },
+    { [mint]: { usdPrice: -1 } },
+    { [mint]: { ...item, blockId: 1.5 } },
+    [],
+    'x',
+    'not json',
+  ]) {
+    await assert.rejects(getTokenPrice(mint, { fetch: jsonFetch(body) }), Error, JSON.stringify(body));
+  }
+  await assert.rejects(getTokenPrice(mint, { fetch: jsonFetch({}, 500) }), /HTTP 500/);
+});
+
+test('Jupiter: oversized responses are refused before parsing', async () => {
+  const mint = 'So11111111111111111111111111111111111111112';
+  await assert.rejects(
+    getTokenPrice(mint, { fetch: jsonFetch('{}', 200, [], { 'content-length': '10000000' }) }),
+    /larger than/,
+  );
+  const big = `{"pad":"${'x'.repeat(70_000)}"}`;
+  await assert.rejects(
+    getTokenPrice(mint, { fetch: async () => new Response(new Blob([big]).stream()) }),
+    /larger than/,
+  );
+});
+
+function priceUpdate(
+  o: {
+    feed?: string;
+    level?: number;
+    price?: bigint;
+    conf?: bigint;
+    expo?: number;
+    publish?: bigint;
+    posted?: bigint;
+    size?: number;
+  } = {},
+): Uint8Array {
   const level = o.level ?? 1;
-  const d = new Uint8Array(8 + 32 + (level === 0 ? 2 : 1) + 32 + 8 + 8 + 4 + 8 + 8 + 8 + 8 + 8);
+  const d = new Uint8Array(o.size ?? 134);
   d.set([34, 241, 35, 99, 157, 126, 244, 205]);
   const v = new DataView(d.buffer);
   let p = 40;
-  d[p] = level; p += level === 0 ? 2 : 1;
-  d.set(Buffer.from(o.feed ?? SOL_FEED, 'hex'), p); p += 32;
-  v.setBigInt64(p, o.price ?? 7123000116n, true); p += 8;
-  v.setBigUint64(p, o.conf ?? 2300592n, true); p += 8;
-  v.setInt32(p, o.expo ?? -8, true); p += 4;
-  v.setBigInt64(p, o.publish ?? 1_000_000n, true); p += 8 + 24;
-  v.setBigUint64(p, 42n, true);
+  d[p] = level;
+  p += level === 0 ? 2 : 1;
+  d.set(Buffer.from(o.feed ?? SOL_FEED, 'hex'), p);
+  p += 32;
+  v.setBigInt64(p, o.price ?? 7123000116n, true);
+  p += 8;
+  v.setBigUint64(p, o.conf ?? 2300592n, true);
+  p += 8;
+  v.setInt32(p, o.expo ?? -8, true);
+  p += 4;
+  v.setBigInt64(p, o.publish ?? 1_000_000n, true);
+  p += 8 + 24;
+  if (p + 8 <= d.length) v.setBigUint64(p, o.posted ?? 42n, true);
   return d;
 }
 
-function oracleRpc(data: Uint8Array, now: bigint, owner: string = PYTH_RECEIVER_PROGRAM, calls: { method: string; params: unknown[] }[] = []) {
-  return fakeRpc({ getMultipleAccounts: () => ({ context: { slot: 5n }, value: [account(owner, data), account('Sysvar1111111111111111111111111111111111111', clockBytes(5n, now))] }) }, calls);
+function oracleRpc(
+  data: Uint8Array,
+  now: bigint,
+  o: { owner?: string; clockOwner?: string; clockSlot?: bigint; contextSlot?: bigint } = {},
+  calls: Call[] = [],
+) {
+  return fakeRpc(
+    {
+      getMultipleAccounts: () => ({
+        context: { slot: o.contextSlot ?? 50n },
+        value: [
+          account(o.owner ?? PYTH_RECEIVER_PROGRAM, data),
+          account(o.clockOwner ?? SYSVAR, clockBytes(o.clockSlot ?? 50n, now)),
+        ],
+      }),
+    },
+    calls,
+  );
 }
 
 test('oracle price: exact decimals, confidence and publish time from one snapshot', async () => {
-  const calls: { method: string; params: unknown[] }[] = [];
-  const result = await getOraclePrice(oracleRpc(priceUpdate(), 1_000_010n, PYTH_RECEIVER_PROGRAM, calls), 'sol/usd');
+  const calls: Call[] = [];
+  const result = await getOraclePrice(oracleRpc(priceUpdate(), 1_000_010n, {}, calls), 'sol/usd');
   assert.equal(calls.length, 1);
   assert.equal((calls[0]?.params[0] as string[])[1], 'SysvarC1ock11111111111111111111111111111111');
   assert.equal(result.account, '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE');
-  assert.deepEqual([result.asset, result.quoteCurrency, result.price, result.confidence, result.ageSeconds], ['SOL', 'USD', '71.23000116', '0.02300592', 10]);
+  assert.deepEqual(
+    [
+      result.asset,
+      result.quoteCurrency,
+      result.price,
+      result.confidence,
+      result.ageSeconds,
+      result.postedSlot,
+    ],
+    ['SOL', 'USD', '71.23000116', '0.02300592', 10, '42'],
+  );
   assert.equal(result.publishTime, new Date(1_000_000_000).toISOString());
 });
 
-test('oracle price freshness boundary and rejection of bad accounts', async () => {
-  await getOraclePrice(oracleRpc(priceUpdate(), 1_000_060n), SOL_FEED);                                  // exactly 60s: allowed
-  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate(), 1_000_061n), SOL_FEED), StalePriceError);  // 61s: stale
-  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate(), 1_000_000n, MINT), SOL_FEED), /not owned/);
-  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate({ feed: PYTH_FEEDS['BTC/USD'] }), 1_000_000n), SOL_FEED), /different feed/);
-  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate({ level: 0 }), 1_000_000n), SOL_FEED), /partially verified/);
-  await assert.rejects(getOraclePrice(oracleRpc(new Uint8Array(134), 1_000_000n), SOL_FEED), /PriceUpdateV2/);
-  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate(), 0n), 'not-a-feed'), TypeError);
+test('oracle price: freshness, future timestamps and configuration bounds', async () => {
+  await getOraclePrice(oracleRpc(priceUpdate(), 1_000_060n), SOL_FEED); // exactly 60 s: allowed
+  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate(), 1_000_061n), SOL_FEED), StalePriceError);
+  assert.equal((await getOraclePrice(oracleRpc(priceUpdate(), 999_940n), SOL_FEED)).ageSeconds, -60); // clock 60 s behind: tolerated
+  await assert.rejects(
+    getOraclePrice(oracleRpc(priceUpdate(), 999_939n), SOL_FEED),
+    /ahead of the cluster clock/,
+  );
+  await assert.rejects(
+    getOraclePrice(oracleRpc(priceUpdate(), 1_000_005n), SOL_FEED, { maxAgeSeconds: 0 }),
+    StalePriceError,
+  );
+  for (const maxAgeSeconds of [-1, 1.5, NaN, Infinity, 31_536_001]) {
+    await assert.rejects(
+      getOraclePrice(oracleRpc(priceUpdate(), 1_000_000n), SOL_FEED, { maxAgeSeconds }),
+      RangeError,
+    );
+  }
+  await assert.rejects(
+    getOraclePrice(oracleRpc(priceUpdate(), 1_000_000n), SOL_FEED, { maxFutureSeconds: -5 }),
+    RangeError,
+  );
+  await assert.rejects(
+    getOraclePrice(oracleRpc(priceUpdate(), 1_000_000n), SOL_FEED, { shard: 70_000 }),
+    RangeError,
+  );
+});
+
+test('oracle price: exponent, price, timestamp and account checks', async () => {
+  const now = 1_000_000n;
+  const rejects = (data: Uint8Array, pattern: RegExp, o = {}, opts = {}) =>
+    assert.rejects(getOraclePrice(oracleRpc(data, now, o), SOL_FEED, opts), pattern);
+  await rejects(priceUpdate({ expo: 33 }), /exponent 33/);
+  await rejects(priceUpdate({ expo: -33 }), /exponent -33/);
+  await rejects(priceUpdate({ expo: 2_147_483_647 }), /exponent/);
+  assert.equal(
+    (await getOraclePrice(oracleRpc(priceUpdate({ expo: 2, price: 3n }), now), SOL_FEED)).price,
+    '300',
+  );
+  assert.equal(
+    (await getOraclePrice(oracleRpc(priceUpdate({ expo: -32, price: 1n }), now), SOL_FEED)).price,
+    `0.${'0'.repeat(31)}1`,
+  );
+  await rejects(priceUpdate({ price: 0n }), /not positive/);
+  await rejects(priceUpdate({ price: -5n }), /not positive/);
+  assert.equal(
+    (
+      await getOraclePrice(oracleRpc(priceUpdate({ price: -5n }), now), SOL_FEED, {
+        requirePositivePrice: false,
+      })
+    ).price,
+    '-0.00000005',
+  );
+  await rejects(
+    priceUpdate({ publish: 0n }),
+    /publish time is invalid/,
+    {},
+    { maxFutureSeconds: 31_536_000, maxAgeSeconds: 31_536_000 },
+  );
+  await rejects(priceUpdate({ publish: 2n ** 62n }), /publish time is invalid/);
+  await rejects(priceUpdate(), /not owned/, { owner: MINT });
+  await rejects(priceUpdate({ feed: PYTH_FEEDS['BTC/USD'] }), /different feed/);
+  await rejects(priceUpdate({ level: 0 }), /partially verified/);
+  await rejects(priceUpdate({ size: 133 }), /PriceUpdateV2/);
+  await rejects(new Uint8Array(134), /PriceUpdateV2/);
+  await rejects(priceUpdate(), /Clock sysvar account is malformed/, { clockOwner: MINT });
+  await rejects(priceUpdate(), /ahead of the RPC context slot/, { clockSlot: 51n });
+  await rejects(priceUpdate({ posted: 51n }), /posted after/);
+  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate(), now), 'not-a-feed'), TypeError);
 });
 
 test('Pyth push-feed address and decoder match the live SOL/USD account layout', async () => {
