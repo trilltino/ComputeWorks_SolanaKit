@@ -8,6 +8,7 @@ import {
   createSolanaRpcFromTransport,
   createTransactionMessage,
   getAddressDecoder,
+  getAddressEncoder,
   getBase58Decoder,
   getBase64EncodedWireTransaction,
   partiallySignTransaction,
@@ -84,6 +85,63 @@ export const delay = (ms: number, signal?: AbortSignal) =>
   });
 
 export const BLOCKHASH = '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi' as Blockhash;
+
+export interface FetchCall {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: string | null;
+  redirect: RequestRedirect | undefined;
+  credentials: RequestCredentials | undefined;
+  signal: AbortSignal | undefined;
+}
+
+/** An injected fetch that records each request and answers from `handler`; it opens no socket. */
+export function stubFetch(
+  handler: (call: FetchCall) => Response | Promise<Response>,
+  calls: FetchCall[] = [],
+): typeof fetch {
+  return async (input, init) => {
+    init?.signal?.throwIfAborted();
+    const call: FetchCall = {
+      url: input instanceof Request ? input.url : String(input),
+      method: init?.method ?? 'GET',
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      body: typeof init?.body === 'string' ? init.body : null,
+      redirect: init?.redirect,
+      credentials: init?.credentials,
+      signal: init?.signal ?? undefined,
+    };
+    calls.push(call);
+    return handler(call);
+  };
+}
+
+export const jsonResponse = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+
+/** A packed 154-byte V2 attested-signer record (confidential-compute/accounts.ts layout). */
+export function attestedSignerRecord(o: {
+  signer: Address;
+  bump: number;
+  platform?: number;
+  measurement?: Uint8Array;
+  registeredSlot?: bigint;
+  expiresSlot?: bigint;
+  expiresUnix?: bigint;
+}): Uint8Array {
+  const data = new Uint8Array(154);
+  data.set([43, 255, 114, 40, 233, 28, 127, 238]);
+  data.set(getAddressEncoder().encode(o.signer), 8);
+  data[40] = o.platform ?? 1;
+  data.set(o.measurement ?? filled(9, 48), 41);
+  const view = new DataView(data.buffer);
+  view.setBigUint64(129, o.registeredSlot ?? 100n, true);
+  view.setBigUint64(137, o.expiresSlot ?? 1000n, true);
+  data[145] = o.bump;
+  view.setBigInt64(146, o.expiresUnix ?? 2000n, true);
+  return data;
+}
 
 /** An HTTP failure a test injects instead of a JSON-RPC answer. */
 export interface HttpFailure {

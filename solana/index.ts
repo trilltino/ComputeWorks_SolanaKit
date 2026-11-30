@@ -3,6 +3,7 @@ export {
   createRpc,
   deadlineSignal,
   formatUnits,
+  getClusterIdentity,
   getClusterNetwork,
   parseAddress,
   parseAmount,
@@ -12,6 +13,7 @@ export {
   SOLANA_NETWORKS,
   U64_MAX,
   type CallOptions,
+  type ClusterIdentity,
   type ReadOptions,
   type SolanaRpc,
 } from './rpc.ts';
@@ -50,6 +52,7 @@ export {
   decodeMessage,
   decodeRpcTransaction,
   decodeWireTransaction,
+  PACKET_DATA_SIZE,
   type CompiledInstruction,
   type CompiledMessage,
   type DecodedRpcTransaction,

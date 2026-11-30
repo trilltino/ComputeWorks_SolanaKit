@@ -1,0 +1,5 @@
+# Project-scoped Codex settings. Codex loads them only after you trust this project.
+# The Solana Developer MCP serves current Solana documentation to the coding agent; it is not
+# a runtime capability of the agent you build.
+[mcp_servers.solana-mcp]
+url = "https://mcp.solana.com/mcp"

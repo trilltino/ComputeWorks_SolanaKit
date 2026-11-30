@@ -10,6 +10,9 @@ import {
   type SignatureBytes,
 } from '@solana/kit';
 
+/** Largest serialized legacy or v0 transaction a cluster accepts (bytes). */
+export const PACKET_DATA_SIZE = 1232;
+
 export interface CompiledInstruction {
   programIndex: number;
   accountIndices: readonly number[];

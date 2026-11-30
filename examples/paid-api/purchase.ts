@@ -1,62 +1,66 @@
 // npm run example:purchase              buy the resource (signs a devnet USDC payment)
-// npm run example:purchase -- --inspect print the 402 terms and stop; nothing is signed
+// npm run example:purchase -- --inspect print the 402 offers and stop; nothing is signed
 //
-// Payment terms come from this file and the environment, never from the server or a
-// model. X402_PAY_TO is the recipient you expect; the purchase refuses any other.
-import { decodePaymentRequiredHeader } from '@x402/core/http';
-import { createRpc, getClusterNetwork, loadKeypairFile, safeErrorMessage } from '../../solana/index.ts';
+// Payment terms come from this file and the environment, never from the server or a model.
+// X402_PAY_TO is the recipient you expect; the purchase refuses any other. Mainnet (for example a
+// service from the pay.sh catalogue) needs X402_NETWORK=mainnet, X402_ASSET and the --mainnet flag.
+import { createRpc, getClusterIdentity, loadKeypairFile, safeErrorMessage } from '../../solana/index.ts';
 import {
   createSvmPaymentSigner,
+  inspectPaymentChallenge,
   parsePaymentTerms,
   parseResourceUrl,
   purchase,
   verifySettlement,
   DEVNET_USDC,
-  MAX_HEADER_BYTES,
   SOLANA_DEVNET,
+  SOLANA_MAINNET,
   type PaymentTerms,
 } from '../../x402/client.ts';
 
 async function inspect(url: URL) {
-  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(15_000) });
-  await response.body?.cancel();
-  const header = response.headers.get('PAYMENT-REQUIRED');
-  console.log(`HTTP ${response.status}`);
-  console.log(
-    header && header.length <= MAX_HEADER_BYTES
-      ? JSON.stringify(decodePaymentRequiredHeader(header), null, 2)
-      : 'No usable PAYMENT-REQUIRED header',
-  );
+  const challenge = await inspectPaymentChallenge(url);
+  console.log(JSON.stringify(challenge, null, 2));
+}
+
+function configuredTerms(): PaymentTerms {
+  const expectedRecipient = process.env.X402_PAY_TO;
+  if (!expectedRecipient) throw new Error('Set X402_PAY_TO to the recipient you expect');
+  const network = process.env.X402_NETWORK || 'devnet';
+  if (network === 'devnet') {
+    return {
+      network: SOLANA_DEVNET,
+      asset: process.env.X402_ASSET || DEVNET_USDC,
+      expectedRecipient,
+      maxAmount: process.env.X402_MAX_AMOUNT || '1000',
+    };
+  }
+  if (network !== 'mainnet') throw new Error('X402_NETWORK must be devnet or mainnet');
+  const asset = process.env.X402_ASSET;
+  const maxAmount = process.env.X402_MAX_AMOUNT;
+  if (!asset || !maxAmount || !process.argv.includes('--mainnet')) {
+    throw new Error('Mainnet spends real funds: set X402_ASSET and X402_MAX_AMOUNT and pass --mainnet');
+  }
+  return { network: SOLANA_MAINNET, asset, expectedRecipient, maxAmount, allowMainnet: true };
 }
 
 async function buy(url: URL) {
   const keypairPath = process.env.X402_PAYER_KEYPAIR;
-  const expectedRecipient = process.env.X402_PAY_TO;
-  if (!keypairPath || !expectedRecipient) {
-    throw new Error(
-      'Set X402_PAYER_KEYPAIR (a devnet wallet holding devnet USDC) and X402_PAY_TO (the recipient you expect)',
-    );
-  }
-  const configuredTerms: PaymentTerms = {
-    network: SOLANA_DEVNET,
-    asset: process.env.X402_ASSET || DEVNET_USDC,
-    expectedRecipient,
-    maxAmount: process.env.X402_MAX_AMOUNT || '1000',
-  };
-  const terms = parsePaymentTerms(configuredTerms);
+  if (!keypairPath) throw new Error('Set X402_PAYER_KEYPAIR to a wallet holding the payment asset');
+  const configured = configuredTerms();
+  const terms = parsePaymentTerms(configured);
 
-  // The SDK builds the payment against this RPC: make sure it is the payment's cluster.
+  // The SDK builds the payment against this RPC: it must be the payment's real cluster, not a
+  // simulator that forks it (a Surfpool sandbox reports mainnet's genesis hash).
   const rpcUrl = process.env.SOLANA_RPC_URL || undefined;
   const rpc = createRpc(rpcUrl);
-  if ((await getClusterNetwork(rpc)) !== terms.network) throw new Error('SOLANA_RPC_URL is not a devnet RPC');
+  const identity = await getClusterIdentity(rpc);
+  if (identity.network !== terms.network || identity.simulator !== null) {
+    throw new Error(`SOLANA_RPC_URL is ${identity.simulator ?? identity.network}, not ${terms.network}`);
+  }
 
   const payer = await loadKeypairFile(keypairPath);
-  const result = await purchase(
-    url,
-    configuredTerms,
-    payer.address,
-    createSvmPaymentSigner(payer, terms, rpcUrl),
-  );
+  const result = await purchase(url, configured, payer.address, createSvmPaymentSigner(payer, terms, rpcUrl));
   console.log(JSON.stringify(result, null, 2));
   if (result.status !== 'settlement-reported') {
     process.exitCode = 1;

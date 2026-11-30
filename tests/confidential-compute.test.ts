@@ -14,7 +14,7 @@ import {
   ACCOUNT_SIZE,
   VERIFIER_PROGRAM_ID,
   type SignerInspection,
-} from '../attestation/accounts.ts';
+} from '../confidential-compute/accounts.ts';
 import { account, addressOf, clockBytes, fakeRpc, filled, SYSVAR, type Call } from './helpers.ts';
 
 const fixture = JSON.parse(

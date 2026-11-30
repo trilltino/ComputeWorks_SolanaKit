@@ -18,12 +18,12 @@ import {
   setTransactionMessageLifetimeUsingBlockhash,
   type Address,
 } from '@solana/kit';
-import { computeCommitment, hashAction, hashCompiledAction } from '../attestation/action-hash.ts';
+import { computeCommitment, hashAction, hashCompiledAction } from '../confidential-compute/action-hash.ts';
 import {
   decodeVerifierInstruction,
   inspectMessage,
   inspectTransaction,
-} from '../attestation/transactions.ts';
+} from '../confidential-compute/transactions.ts';
 import { decodeMessage, type CompiledMessage } from '../solana/message.ts';
 import { addressOf, b64, BLOCKHASH, fakeRpc, filled } from './helpers.ts';
 

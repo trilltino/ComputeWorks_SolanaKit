@@ -3,7 +3,7 @@
 // succeeded, which programs it called, which confidential compute verifier instructions it
 // contains, and for each Mode B pair whether the committed action hash matches the
 // instruction that follows. Optional: ATTESTATION_VERIFIER_PROGRAM_ID, SOLANA_RPC_URL.
-import { inspectTransaction, VERIFIER_PROGRAM_ID } from '../../attestation/index.ts';
+import { inspectTransaction, VERIFIER_PROGRAM_ID } from '../../confidential-compute/index.ts';
 import { createRpc, parseAddress, safeErrorMessage } from '../../solana/index.ts';
 
 async function main(signature: string) {

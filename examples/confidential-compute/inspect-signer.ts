@@ -12,7 +12,7 @@ import {
   verifyTrustedSigner,
   PLATFORMS,
   VERIFIER_PROGRAM_ID,
-} from '../../attestation/index.ts';
+} from '../../confidential-compute/index.ts';
 import { createRpc, parseAddress, safeErrorMessage } from '../../solana/index.ts';
 
 async function main(signer: string) {

@@ -66,7 +66,7 @@ export {
   type SettlementVerification,
 } from './settlement.ts';
 
-export const MAX_HEADER_BYTES = 16_384;
+const MAX_HEADER_BYTES = 16_384;
 const MAX_BODY_BYTES = 1_048_576;
 const PAYMENT_HEADER = /^(payment-|x-payment)/i;
 
@@ -140,15 +140,114 @@ export interface PurchaseOptions extends CallOptions {
   headers?: Readonly<Record<string, string>>;
 }
 
+/** One offer from a 402, and whether configured terms would accept it. */
+export interface OfferEvaluation {
+  index: number;
+  scheme: string;
+  network: string;
+  asset: string;
+  amount: string;
+  payTo: string;
+  verdict: 'acceptable' | 'refused' | 'not-evaluated';
+  reason?: string;
+}
+
+export type PaymentChallenge =
+  /** The resource answered without asking for payment. */
+  | { kind: 'no-payment-required'; httpStatus: number }
+  /** A redirect, a non-x402 protocol such as MPP, or a malformed or mismatched 402. */
+  | { kind: 'refused'; httpStatus: number; reason: string }
+  | {
+      kind: 'x402';
+      httpStatus: 402;
+      resource: string;
+      extensions: string[];
+      /** Why purchase() would refuse the declared extensions, or null. */
+      extensionProblem: string | null;
+      offers: OfferEvaluation[];
+      /** The offer purchase() would sign (cheapest acceptable), or null. */
+      selectedIndex: number | null;
+    };
+
+export interface InspectOptions extends PurchaseOptions {
+  /** Evaluate each offer against these terms. Nothing is signed either way. */
+  terms?: PaymentTerms;
+  /** The buyer, so offers whose fee payer is the buyer are refused as purchase() would. */
+  payer?: string;
+}
+
 export function parseResourceUrl(input: string | URL): URL {
   return parseHttpUrl(input, 'Resource URL');
 }
 
-/** Choose one acceptable option (the cheapest; the first on a tie). The result is a frozen copy. */
+/**
+ * One unpaid GET: classify the payment challenge and evaluate each offer against your terms,
+ * as purchase() would, without signing anything. The merchant's recipient and price are
+ * reported, never adopted: terms always come from your own configuration.
+ */
+export async function inspectPaymentChallenge(
+  resource: string | URL,
+  options: InspectOptions = {},
+): Promise<PaymentChallenge> {
+  const url = parseResourceUrl(resource);
+  const terms = options.terms ? parsePaymentTerms(options.terms) : null;
+  const payer = options.payer === undefined ? null : parseAddress(options.payer, 'payer');
+  const headers = Object.entries(options.headers ?? {});
+  if (headers.some(([name]) => PAYMENT_HEADER.test(name))) {
+    throw new TypeError('payment headers are not sent when inspecting');
+  }
+  const response = await (options.fetch ?? fetch)(url, {
+    method: 'GET',
+    headers: Object.fromEntries(headers),
+    redirect: 'manual',
+    signal: deadlineSignal(options),
+  });
+  await discard(response);
+  if (response.status >= 300 && response.status < 400) {
+    return { kind: 'refused', httpStatus: response.status, reason: 'redirects are not followed' };
+  }
+  if (response.status !== 402) return { kind: 'no-payment-required', httpStatus: response.status };
+  const challenge = readChallenge(response, url);
+  if ('reason' in challenge) return { kind: 'refused', httpStatus: 402, reason: challenge.reason };
+  const { required } = challenge;
+  const offers = required.accepts.map((option, index): OfferEvaluation => {
+    const reason = terms ? rejectReason(option, terms, payer) : null;
+    return {
+      index,
+      scheme: option.scheme.slice(0, 64),
+      network: option.network.slice(0, 128),
+      asset: option.asset.slice(0, 128),
+      amount: option.amount.slice(0, 32),
+      payTo: option.payTo.slice(0, 128),
+      verdict: terms === null ? 'not-evaluated' : reason === null ? 'acceptable' : 'refused',
+      ...(reason === null ? {} : { reason }),
+    };
+  });
+  const problem = extensionProblem(required.extensions);
+  // purchase() refuses before selecting when an extension is unsupported.
+  const selection = terms && problem === null ? selectPaymentOption(required, terms, payer) : null;
+  return {
+    kind: 'x402',
+    httpStatus: 402,
+    resource: required.resource.url.slice(0, 2048),
+    extensions: Object.keys(required.extensions ?? {}).map((name) => name.slice(0, 64)),
+    extensionProblem: problem,
+    offers,
+    selectedIndex:
+      selection && 'selected' in selection
+        ? required.accepts.findIndex((o) => sameJson(o, selection.selected))
+        : null,
+  };
+}
+
+/**
+ * Choose one acceptable option (the cheapest; the first on a tie). The result is a frozen copy.
+ * With a null payer the fee-payer check is skipped (inspection only).
+ */
 export function selectPaymentOption(
   required: PaymentRequired,
   terms: ValidatedPaymentTerms,
-  payer: Address,
+  payer: Address | null,
 ): { selected: Readonly<PaymentRequirements> } | { reasons: string[] } {
   const reasons: string[] = [];
   let best: PaymentRequirements | undefined;
@@ -334,7 +433,7 @@ async function classifyPaidResponse(
 function rejectReason(
   option: PaymentRequirements,
   terms: ValidatedPaymentTerms,
-  payer: Address,
+  payer: Address | null,
 ): string | null {
   if (option.scheme !== 'exact') return `unsupported scheme ${option.scheme}`;
   if (option.network !== terms.network) return `network ${option.network} is not ${terms.network}`;
@@ -354,7 +453,8 @@ function rejectReason(
   try {
     const amount = parseAmount(option.amount, 'amount', { positive: true });
     if (amount > terms.maxAmount) return `amount ${amount} is above the maximum ${terms.maxAmount}`;
-    if (parseAddress(option.extra?.feePayer, 'extra.feePayer') === payer) return 'fee payer is the buyer';
+    const feePayer = parseAddress(option.extra?.feePayer, 'extra.feePayer');
+    if (payer !== null && feePayer === payer) return 'fee payer is the buyer';
     parseTimeoutSeconds(option.maxTimeoutSeconds);
   } catch (error) {
     return safeErrorMessage(error);
@@ -365,14 +465,12 @@ function rejectReason(
 function answerExtensions(
   declared: Record<string, unknown> | undefined,
 ): { answers: Record<string, unknown>; paymentId?: string } | { reason: string } {
+  const problem = extensionProblem(declared);
+  if (problem !== null) return { reason: problem };
   const answers: Record<string, unknown> = {};
   let paymentId: string | undefined;
   for (const [name, declaration] of Object.entries(declared ?? {})) {
     if (INFORMATIONAL_EXTENSIONS.has(name)) continue;
-    if (name !== PAYMENT_IDENTIFIER)
-      return { reason: `unsupported x402 extension ${JSON.stringify(name.slice(0, 64))}` };
-    if (!isPaymentIdentifierExtension(declaration))
-      return { reason: 'the payment-identifier declaration is malformed' };
     paymentId = generatePaymentId();
     // The helper writes the id into the declaration it is given, so give it a copy.
     Object.assign(
@@ -383,9 +481,28 @@ function answerExtensions(
   return paymentId ? { answers, paymentId } : { answers };
 }
 
+/** Why the declared extensions would be refused before signing, or null. */
+function extensionProblem(declared: Record<string, unknown> | undefined): string | null {
+  for (const [name, declaration] of Object.entries(declared ?? {})) {
+    if (INFORMATIONAL_EXTENSIONS.has(name)) continue;
+    if (name !== PAYMENT_IDENTIFIER) return `unsupported x402 extension ${JSON.stringify(name.slice(0, 64))}`;
+    if (!isPaymentIdentifierExtension(declaration)) return 'the payment-identifier declaration is malformed';
+  }
+  return null;
+}
+
 function readChallenge(response: Response, url: URL): { required: PaymentRequired } | { reason: string } {
   const header = response.headers.get('PAYMENT-REQUIRED');
-  if (!header) return { reason: '402 without a PAYMENT-REQUIRED header (x402 v2)' };
+  if (!header) {
+    // MPP (the Machine Payments Protocol, used by pay.sh's default gateways) challenges with
+    // `WWW-Authenticate: Payment ...` instead. It is a different protocol: refuse it by name.
+    const authenticate = response.headers.get('WWW-Authenticate') ?? '';
+    return /^\s*Payment\b/i.test(authenticate)
+      ? {
+          reason: 'the server asks for MPP (WWW-Authenticate: Payment), not x402; this kit pays x402 v2 only',
+        }
+      : { reason: '402 without a PAYMENT-REQUIRED header (x402 v2)' };
+  }
   if (header.length > MAX_HEADER_BYTES) return { reason: 'PAYMENT-REQUIRED header is too large' };
   let parsed: ReturnType<typeof parsePaymentRequired>;
   try {
@@ -397,7 +514,14 @@ function readChallenge(response: Response, url: URL): { required: PaymentRequire
     return { reason: 'PAYMENT-REQUIRED is not a valid x402 v2 object' };
   }
   const required = parsed.data as PaymentRequired;
-  if (!withinDepth(required.extensions, 6)) return { reason: 'extensions are nested too deeply' };
+  // Informational extensions are never read (bazaar, for example, carries a deep JSON Schema);
+  // the depth bound applies to the ones this client processes.
+  const processed = Object.entries(required.extensions ?? {}).filter(
+    ([name]) => !INFORMATIONAL_EXTENSIONS.has(name),
+  );
+  if (!processed.every(([, declaration]) => withinDepth(declaration, 5))) {
+    return { reason: 'extensions are nested too deeply' };
+  }
   if (!sameResource(required.resource.url, url)) {
     return { reason: 'the 402 describes a different resource than the one requested' };
   }

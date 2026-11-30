@@ -58,6 +58,12 @@ const MODE_BYTE_INSTRUCTIONS: ReadonlySet<string> = new Set([
   '1f022868459bea78',
 ]);
 const SNP_REPORT_SIZE = 1184;
+/**
+ * Upstream VERIFY_ATOMIC_WITH_NONCE_IX_LEN (sdks/typescript/src/index.ts): discriminator, 72-byte
+ * header, raw SNP report and nonce bump, 1,265 bytes. On its own it exceeds PACKET_DATA_SIZE, so no
+ * AMD Mode B transaction fits in a packet; upstream's builders throw PacketTooLargeError.
+ */
+export const AMD_MODE_B_INSTRUCTION_DATA_SIZE = 8 + 72 + SNP_REPORT_SIZE + 1;
 
 export interface VerifierInstruction {
   index: number;

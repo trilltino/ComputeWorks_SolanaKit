@@ -3,7 +3,7 @@
 // no publish time or confidence, and its price is a JSON float: display it, never
 // settle with it. Keyless requests are rate-limited (0.5 per second at the time of
 // writing); pass an API key for more.
-import { deadlineSignal, isRecord, parseAddress, type CallOptions } from './rpc.ts';
+import { deadlineSignal, isRecord, parseAddress, readLimitedText, type CallOptions } from './rpc.ts';
 
 export const JUPITER_PRICE_URL = 'https://api.jup.ag/price/v3';
 const MAX_JUPITER_RESPONSE_BYTES = 65_536;
@@ -80,28 +80,4 @@ export async function getTokenPrice(mintInput: unknown, options: JupiterOptions 
     publishTime: null,
     confidence: null,
   };
-}
-
-/** Read at most `limit` bytes of a response body, cancelling the stream if it is larger. */
-async function readLimitedText(response: Response, limit: number): Promise<string> {
-  const declared = Number(response.headers.get('content-length') ?? '0');
-  if (declared > limit) {
-    await response.body?.cancel();
-    throw new Error(`response is larger than ${limit} bytes`);
-  }
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel();
-      throw new Error(`response is larger than ${limit} bytes`);
-    }
-    chunks.push(value);
-  }
-  return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
 }

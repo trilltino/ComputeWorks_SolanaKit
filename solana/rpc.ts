@@ -41,6 +41,7 @@ const RETRYABLE_METHODS: ReadonlySet<string> = new Set([
   'getSignatureStatuses',
   'getTokenAccountsByOwner',
   'getTransaction',
+  'getVersion',
 ]);
 const RETRYABLE_HTTP_STATUS: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 const MAX_ATTEMPTS = 3;
@@ -123,10 +124,40 @@ export function deadlineSignal(options: CallOptions = {}): AbortSignal {
   return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 }
 
-/** The CAIP-2 network of the cluster behind `rpc`, from its genesis hash. One RPC call. */
+/**
+ * The CAIP-2 network of the cluster behind `rpc`, from its genesis hash. One RPC call.
+ * A Surfpool simulator reports the genesis hash of the cluster it forks: use
+ * getClusterIdentity to tell it apart.
+ */
 export async function getClusterNetwork(rpc: SolanaRpc, options: CallOptions = {}): Promise<string> {
   const genesisHash = await rpc.getGenesisHash().send({ abortSignal: deadlineSignal(options) });
   return `solana:${genesisHash.slice(0, 32)}`;
+}
+
+export interface ClusterIdentity {
+  /** CAIP-2 network from the genesis hash. */
+  network: string;
+  /**
+   * 'surfnet' when getVersion reports `surfnet-version`: a Surfpool simulator (pay.sh's
+   * sandbox is one) that forks mainnet, keeps mainnet's genesis hash and mints, and issues
+   * blockhashes starting with SURFNETxSAFEHASH. It is not the real cluster.
+   */
+  simulator: 'surfnet' | null;
+}
+
+/** Network and simulator status of the cluster behind `rpc`. Two RPC calls with one deadline. */
+export async function getClusterIdentity(
+  rpc: SolanaRpc,
+  options: CallOptions = {},
+): Promise<ClusterIdentity> {
+  const abortSignal = deadlineSignal(options);
+  const [genesisHash, version] = await Promise.all([
+    rpc.getGenesisHash().send({ abortSignal }),
+    rpc.getVersion().send({ abortSignal }),
+  ]);
+  const reported: unknown = version; // Kit's type omits fields a simulator adds
+  const surfnet = isRecord(reported) && typeof reported['surfnet-version'] === 'string';
+  return { network: `solana:${genesisHash.slice(0, 32)}`, simulator: surfnet ? 'surfnet' : null };
 }
 
 /** Kit's parser: base58 that decodes to exactly 32 bytes. */
@@ -210,6 +241,30 @@ export function decodeClock(account: AccountSnapshot | null): ClockSnapshot {
   }
   const clock = CLOCK_DECODER.decode(account.data);
   return { slot: clock.slot, unixTimestamp: clock.unixTimestamp };
+}
+
+/** Read at most `limit` bytes of a response body as strict UTF-8, cancelling the stream if it is larger. */
+export async function readLimitedText(response: Response, limit: number): Promise<string> {
+  const declared = Number(response.headers.get('content-length') ?? '0');
+  if (declared > limit) {
+    await response.body?.cancel();
+    throw new Error(`response is larger than ${limit} bytes`);
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel();
+      throw new Error(`response is larger than ${limit} bytes`);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
 }
 
 export const toHex = (bytes: Uint8Array): string =>

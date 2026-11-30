@@ -17,7 +17,8 @@
   "include": [
     "solana/**/*.ts",
     "x402/**/*.ts",
-    "attestation/**/*.ts",
+    "confidential-compute/**/*.ts",
+    "agent-registry/**/*.ts",
     "tools/**/*.ts",
     "examples/**/*.ts",
     "tests/**/*.ts"
