@@ -1,0 +1,17 @@
+{
+  "description": "Public devnet accounts read once. An expired NVIDIA-source record, not trusted attestation evidence.",
+  "cluster": "devnet",
+  "captured": "2026-12-01",
+  "signer": "4tE1jEMf7VnanBBzFzMUgsQ4u8aawjWRwdQdvw3W5b8k",
+  "verifierProgramId": "EKfHCTnsbRQfURsdmzkmuoxUx7DVt8WsQ5X7t49ZZZh",
+  "recordAddress": "6dawuarVxdpexNhPkmDop1sw6P8HB5vfWZMt89HQcZNR",
+  "contextSlot": "528391953",
+  "record": {
+    "owner": "EKfHCTnsbRQfURsdmzkmuoxUx7DVt8WsQ5X7t49ZZZh",
+    "data": "K/9yKOkcf+45smU31EY9pa6/7bjYXzXlEyCyA7L1/caxP9q7qvtHOQROVklESUFfSDEwMF9DQ19SSU1fVkJJT1NfRFJJVkVSMQAAAAAAAAAAAAAAAAAAAABOVklESUFfSDEwMF9DQ19SSU1fVkJJT1NfRFJJVkVSMQAAAAAAAAAAAcmeHgAAAADBFKIeAAAAAP/Zu9pqAAAAAA=="
+  },
+  "clock": {
+    "owner": "Sysvar1111111111111111111111111111111111111",
+    "data": "EZ9+HwAAAAAt2g5rAAAAAMcEAAAAAAAAyAQAAAAAAAC+Dg9rAAAAAA=="
+  }
+}

@@ -64,6 +64,36 @@ test('decoder matches upstream SDK vector field by field', () => {
   );
 });
 
+test('a real devnet record passes every layout and address check but is never trusted', async () => {
+  const saved = JSON.parse(
+    readFileSync(new URL('./fixtures/devnet-signer-record.json', import.meta.url), 'utf8'),
+  );
+  const snapshotAccount = ({ owner, data }: { owner: Address; data: string }) => ({
+    owner,
+    data: Uint8Array.from(Buffer.from(data, 'base64')),
+  });
+  const inspection = await inspectSignerSnapshot({
+    signer: saved.signer,
+    verifierProgramId: saved.verifierProgramId,
+    contextSlot: BigInt(saved.contextSlot),
+    record: snapshotAccount(saved.record),
+    clock: snapshotAccount(saved.clock),
+  });
+  assert.equal(inspection.recordAddress, saved.recordAddress);
+  assert.deepEqual(
+    inspection.checks.filter((check) => !check.ok),
+    [],
+  );
+  assert.deepEqual([inspection.record?.platform, inspection.state?.active], [4, false]);
+  const trust = await verifyTrustedSigner(inspection, {
+    platform: 'gcp-confidential-space',
+    measurement: inspection.record?.measurement ?? '',
+  });
+  assert.equal(trust.verified, false);
+  assert.match(trust.failures.join(), /platform 4 \(nvidia-gpu\)/);
+  assert.match(trust.failures.join(), /expired/);
+});
+
 test('unsupported layouts are rejected', () => {
   assert.throws(() => decodeAttestedSigner(new Uint8Array(153)), /unsupported layout/);
   assert.throws(() => decodeAttestedSigner(new Uint8Array(155)), /unsupported layout/);
