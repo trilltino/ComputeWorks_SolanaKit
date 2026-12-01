@@ -12,6 +12,7 @@ import {
   appendTransactionMessageInstruction,
   compileTransaction,
   compressTransactionMessageUsingAddressLookupTables,
+  createNoopSigner,
   createTransactionMessage,
   generateKeyPair,
   generateKeyPairSigner,
@@ -27,6 +28,7 @@ import {
   type Address,
   type Instruction,
 } from '@solana/kit';
+import { getAddMemoInstruction } from '@solana-program/memo';
 import { getSysvarSlotHashesEncoder } from '@solana/sysvars';
 import { getSlotHashNonce, VERIFIER_PROGRAM_ID } from '../confidential-compute/index.ts';
 import {
@@ -374,6 +376,30 @@ test('signing: unsupported formats and unsignable transactions are refused befor
     /not a required signer/,
   );
   await assert.rejects(requestAttestedSignature(client, `${plain.wire}!`, WORKLOAD), /base64/);
+
+  // A memo on its own, like any tool call that never reaches the verifier.
+  const memoOnly = compileTransaction(
+    pipe(
+      createTransactionMessage({ version: 0 }),
+      (m) => setTransactionMessageFeePayer(FEE_PAYER, m),
+      (m) =>
+        setTransactionMessageLifetimeUsingBlockhash({ blockhash: BLOCKHASH, lastValidBlockHeight: 1n }, m),
+      (m) =>
+        appendTransactionMessageInstruction(
+          getAddMemoInstruction({ memo: 'tool call', signers: [createNoopSigner(WORKLOAD)] }),
+          m,
+        ),
+    ),
+  );
+  await assert.rejects(
+    requestAttestedSignature(client, getBase64EncodedWireTransaction(memoOnly), WORKLOAD),
+    /call the verifier program/,
+  );
+  // The default verifier is not the one a caller configured.
+  await assert.rejects(
+    requestAttestedSignature(client, plain.wire, WORKLOAD, { verifierProgramId: addressOf(filled(41)) }),
+    /call the verifier program/,
+  );
 
   // The fee payer has already signed: upstream's count check would refuse it.
   const payer = await generateKeyPairSigner();

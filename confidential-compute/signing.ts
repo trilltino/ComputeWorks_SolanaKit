@@ -11,6 +11,7 @@ import {
 } from '@solana/kit';
 import { decodeWireTransaction, PACKET_DATA_SIZE, type DecodedTransaction } from '../solana/message.ts';
 import { decodeBase64, isRecord, parseAddress, type CallOptions } from '../solana/rpc.ts';
+import { VERIFIER_PROGRAM_ID } from './accounts.ts';
 import { errorReason, sidecarRequest, SidecarHttpError, type SidecarClient } from './sidecar.ts';
 
 const MAX_SIGN_RESPONSE_BYTES = 8_192;
@@ -26,15 +27,24 @@ interface AttestedSignature {
  * Ask the sidecar to add its workload signature to `transaction` (base64 wire, legacy or v0).
  * `expectedSigner` is the key you verified with verifySidecarIdentity. Have the fee payer and any
  * other signers sign after this call: their slots must be empty when it is sent.
+ *
+ * This is not general signing. The official sidecar signs only a transaction that calls its verifier,
+ * and accepts other instructions only from Compute Budget or one operator-configured consumer, each
+ * consumer instruction directly after Mode B evidence for it (AMD SEV-SNP or AWS Nitro). It refuses
+ * memos, transfers and other tool calls on their own. Only the verifier call is checked here.
  */
 export async function requestAttestedSignature(
   client: SidecarClient,
   transaction: string,
   expectedSigner: string,
-  options: CallOptions = {},
+  options: CallOptions & { verifierProgramId?: Address } = {},
 ): Promise<AttestedSignature> {
   const signer = parseAddress(expectedSigner, 'expectedSigner');
-  const sent = signableTransaction(decodeBase64(transaction, 'transaction'), signer);
+  const sent = signableTransaction(
+    decodeBase64(transaction, 'transaction'),
+    signer,
+    options.verifierProgramId ?? VERIFIER_PROGRAM_ID,
+  );
   const response = await sidecarRequest(
     client,
     'POST',
@@ -47,7 +57,7 @@ export async function requestAttestedSignature(
 }
 
 /** Refuse, before anything is sent, a transaction the sidecar cannot sign or that could not land. */
-function signableTransaction(wire: Uint8Array, signer: Address): DecodedTransaction {
+function signableTransaction(wire: Uint8Array, signer: Address, verifier: Address): DecodedTransaction {
   if (wire.length > PACKET_DATA_SIZE) {
     throw new RangeError(`transaction is ${wire.length} bytes; a packet holds ${PACKET_DATA_SIZE}`);
   }
@@ -58,6 +68,10 @@ function signableTransaction(wire: Uint8Array, signer: Address): DecodedTransact
   }
   if (message.lookupAccountCount > 0) {
     throw new TypeError('the sidecar refuses address lookup tables');
+  }
+  // Upstream server.rs screen_transaction refuses a transaction without a verifier instruction.
+  if (!message.instructions.some(({ programIndex }) => message.staticAccounts[programIndex] === verifier)) {
+    throw new TypeError(`the sidecar signs only transactions that call the verifier program ${verifier}`);
   }
   const index = message.staticAccounts.indexOf(signer);
   if (index < 0 || index >= message.header.numSignerAccounts) {

@@ -67,7 +67,10 @@ interface SidecarIdentity {
   status: SidecarStatus;
   sidecarReportsActive: boolean;
   backendMatches: boolean;
-  /** AMD SEV-SNP and AWS Nitro only; other backends cannot authorise consumer instructions. */
+  /**
+   * True for AMD SEV-SNP and AWS Nitro, whose Mode B evidence can authorise consumer instructions.
+   * It describes the backend type only, not that such a transaction can land today.
+   */
   consumerSigningSupported: boolean;
   inspection: SignerInspection;
   trust: { verified: boolean; failures: string[] };
