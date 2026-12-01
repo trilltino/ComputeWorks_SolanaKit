@@ -1,16 +1,15 @@
 # ComputeWorks SolanaKit
 
-ComputeWorks SolanaKit provides reusable TypeScript primitives for building verifiable AI agents on Solana: typed tools, blockchain operations, x402 payments and confidential compute verification. Participants implement their own harness, authorisation and evidence.
+ComputeWorks SolanaKit provides reusable TypeScript primitives for building verifiable AI agents on Solana: typed tools, blockchain operations and confidential compute verification. Participants implement their own harness, authorisation and evidence.
 
 ## What You Can Build
 
-| Domain               | You get                                       | Import from                          |
-| -------------------- | --------------------------------------------- | ------------------------------------ |
-| Solana               | Reads, transactions and ordinary signing      | `solana/index.ts`                    |
-| Tools                | Typed, runtime-validated tool calls           | `tools/index.ts`, `tools/solana.ts`  |
-| Payments             | x402 v2 buying, selling and settlement checks | `x402/client.ts`, `x402/server.ts`   |
-| Confidential compute | Evidence, commitments and sidecar signing     | `confidential-compute/index.ts`      |
-| Operator only        | Sidecar enrolment and renewal                 | `confidential-compute/enrollment.ts` |
+| Domain               | You get                                   | Import from                          |
+| -------------------- | ----------------------------------------- | ------------------------------------ |
+| Tools                | Typed, runtime-validated tool calls       | `tools/index.ts`, `tools/solana.ts`  |
+| Solana               | Reads, transactions and ordinary signing  | `solana/index.ts`                    |
+| Confidential compute | Evidence, commitments and sidecar signing | `confidential-compute/index.ts`      |
+| Operator only        | Sidecar enrolment and renewal             | `confidential-compute/enrollment.ts` |
 
 ## Quick Start
 
@@ -28,16 +27,26 @@ The starter call is deterministic, not model inference. Copy `.env.example` to `
 | ----------------------------------------------------------- | ---------------------------------- |
 | `npm run example:message`                                   | nothing                            |
 | `npm run example:balance -- <ADDRESS>`                      | network                            |
-| `npm run example:price -- SOL/USD`                          | network                            |
 | `npm run starter:model -- "<question>"`                     | model API key or compatible server |
-| `npm run example:payment-server`                            | network and recipient address      |
-| `npm run example:purchase -- --inspect <URL>`               | URL; no wallet                     |
-| `npm run example:purchase`                                  | funded wallet                      |
 | `npm run example:confidential-inspect -- signer <KEY>`      | network                            |
 | `npm run example:confidential-inspect -- transaction <SIG>` | network                            |
 | `npm run example:confidential-inspect -- sidecar`           | official sidecar                   |
 | `npm run example:action-commitment -- <DATA_HEX>`           | network                            |
 | `npm run example:attested-signing -- <TX_FILE>`             | confidential hardware              |
+
+## Start Here
+
+The calls most Track 3 projects need first:
+
+| To                         | Call                                                                                           |
+| -------------------------- | ---------------------------------------------------------------------------------------------- |
+| Limit which tools can run  | `defineTool`, `createRegistry`, `runTool`                                                      |
+| Give a model read access   | `READ_ONLY_SOLANA_TOOLS`                                                                       |
+| Read the chain             | `createRpc`, `getSolBalance`, `getTokenBalances`, `getClusterIdentity`                         |
+| Sign and check a message   | `loadKeypairFile` or `generateDevKey`, `signMessage`, `verifyMessage`                          |
+| Send SOL                   | `buildSolTransfer`, `signTransaction`, `submitTransaction`, `confirmTransaction`               |
+| Check attestation records  | `inspectSignerRecord`, `verifyTrustedSigner`, `inspectTransaction`                             |
+| Sign on confidential hosts | `createSidecarClient`, `getSidecarStatus`, `verifySidecarIdentity`, `requestAttestedSignature` |
 
 ## Add a Tool
 
@@ -65,18 +74,6 @@ console.log(await runTool(registry, 'has_funds', '{"lamports":"10"}', {}));
 
 See `examples/starter/custom-tool.ts`, then register your tool in `examples/starter/agent.ts`. A registry is not authorisation or a sandbox. Built-in read-only tools receive no wallet.
 
-## Solana and Payments
-
-To sell, set `X402_PAY_TO` to a devnet address with a USDC token account and run `npm run example:payment-server`. Keep the pre-settlement handler free of side effects.
-
-Inspect terms without signing:
-
-```sh
-npm run example:purchase -- --inspect http://localhost:4021/market-data
-```
-
-To buy, independently configure the expected recipient, network, asset and cap. Keep `X402_PAYER_KEYPAIR` outside the repository. The buyer inspects the signed transaction, sends once and binds settlement to it. Check the chain before retrying an `unknown` outcome. MPP is refused by name. Mainnet requires explicit environment settings and `--mainnet`; the buyer also rejects pay.sh's Surfpool simulator despite its mainnet genesis hash.
-
 ## Confidential Compute
 
 Use the examples as separate checks:
@@ -97,7 +94,7 @@ The optional Solana Developer MCP is configured for Codex in `.codex/config.toml
 
 ## What You Must Build
 
-Your solution must provide its business mandate, authorisation, harness enforcement, credential isolation, network and filesystem restrictions, spending policy, application evidence and independent checks. For other capabilities, use [Solana Agent Kit](https://github.com/sendaifun/solana-agent-kit) or [Agent Registry](https://solana.com/agent-registry) directly.
+Your solution must provide its business mandate, authorisation, harness enforcement, credential isolation, network and filesystem restrictions, spending policy, application evidence and independent checks. The kit has no payment or price feed code: for payments use [x402](https://github.com/x402-foundation/x402) directly. For other capabilities, use [Solana Agent Kit](https://github.com/sendaifun/solana-agent-kit) or [Agent Registry](https://solana.com/agent-registry).
 
 ## Current Limitations
 
@@ -105,7 +102,7 @@ Checked against upstream [`53e4e42`](https://github.com/solana-foundation/confid
 
 - AMD and Nitro P-384 verification fails closed. Their Mode B evidence also exceeds legacy/v0 packet limits; staged Mode B does not exist, so consumer actions cannot currently be attested end to end.
 - GCP and Intel TDX use other paths, but neither enrolment is demonstrated. GCP Mode B binds no workload key; NVIDIA enrolment is disabled.
-- Lookup tables and arbitrary application-output signing are unsupported.
+- Sidecar signing covers Solana transactions only. Lookup tables and arbitrary application-output signing are unsupported.
 - The upstream TypeScript SDK is not on npm, so this kit decodes pinned layouts and builds no attestation transactions.
 
 A live session needs supported hardware, an approved measurement, a compatible verifier, an operator-run sidecar and a funded fee payer. Fixtures are not attestations.
@@ -114,4 +111,4 @@ A live session needs supported hardware, an approved measurement, a compatible v
 
 MIT; see [LICENSE](LICENSE). Confidential-compute derivatives are Apache-2.0; see [LICENSE-APACHE](LICENSE-APACHE). Not endorsed by the Solana Foundation.
 
-[Solana Kit](https://github.com/anza-xyz/kit) | [x402](https://github.com/x402-foundation/x402) | [confidential compute](https://github.com/solana-foundation/confidential-compute)
+[Solana Kit](https://github.com/anza-xyz/kit) | [confidential compute](https://github.com/solana-foundation/confidential-compute)

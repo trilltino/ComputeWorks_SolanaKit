@@ -16,7 +16,6 @@
   },
   "include": [
     "solana/**/*.ts",
-    "x402/**/*.ts",
     "confidential-compute/**/*.ts",
     "tools/**/*.ts",
     "examples/**/*.ts",

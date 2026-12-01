@@ -2,7 +2,7 @@
   "name": "computeworks-solanakit",
   "version": "0.1.0",
   "private": true,
-  "description": "Solana, typed tool, x402 payment and confidential compute primitives for ComputeWorks Track 3",
+  "description": "Solana, typed tool and confidential compute primitives for ComputeWorks Track 3",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
@@ -15,10 +15,7 @@
     "starter": "node --disable-warning=ExperimentalWarning examples/starter/custom-tool.ts",
     "starter:model": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/starter/agent.ts",
     "example:balance": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/solana/balance.ts",
-    "example:price": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/solana/price.ts",
     "example:message": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/signing/message.ts",
-    "example:payment-server": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/payments/server.ts",
-    "example:purchase": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/payments/purchase.ts",
     "example:confidential-inspect": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/inspect.ts",
     "example:action-commitment": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/action-commitment.ts",
     "example:attested-signing": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/attested-signing.ts"
@@ -27,16 +24,10 @@
     "@solana-program/system": "0.16.0",
     "@solana/kit": "8.6.0",
     "@solana/sysvars": "8.6.0",
-    "@x402/core": "2.32.0",
-    "@x402/express": "2.32.0",
-    "@x402/extensions": "2.32.0",
-    "@x402/svm": "2.32.0",
-    "express": "5.3.0",
     "openai": "7.65.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/express": "5.0.6",
     "@types/node": "22.20.7",
     "prettier": "3.10.1",
     "typescript": "7.0.2"

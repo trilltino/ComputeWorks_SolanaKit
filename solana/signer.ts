@@ -114,7 +114,7 @@ export async function buildSolTransfer(
 type SignableBlockhashMessage = Parameters<typeof signTransactionMessageWithSigners>[0] &
   TransactionMessageWithBlockhashLifetime;
 
-export interface SignedTransaction {
+interface SignedTransaction {
   signature: Signature;
   wireBase64: Base64EncodedWireTransaction;
   /** The blockhash lifetime the transaction was signed with. It cannot land after this block height. */
@@ -156,7 +156,7 @@ export async function submitTransaction(
   return signature;
 }
 
-export type Confirmation =
+type Confirmation =
   | { status: 'confirmed' | 'finalized'; slot: string }
   | { status: 'failed'; slot: string; error: string }
   /** Not found after its blockhash expired at finalized commitment: it can no longer execute. */

@@ -2,19 +2,15 @@
 // The context is built once per session: one RPC client shared by every call.
 import { z } from 'zod';
 import { getSolBalance, getTokenBalances } from '../solana/balances.ts';
-import { getTokenPrice } from '../solana/jupiter.ts';
-import { getOraclePrice } from '../solana/pyth.ts';
 import type { SolanaRpc } from '../solana/rpc.ts';
 import { defineTool, type Tool } from './registry.ts';
 
+/** Token accounts returned to the model per call; the total is always reported. */
+const MAX_TOKEN_ACCOUNTS_FOR_MODEL = 20;
+
 export interface SolanaToolContext {
   rpc: SolanaRpc;
-  /** Optional: raises Jupiter's keyless rate limit for get_token_price. */
-  jupiterApiKey?: string;
 }
-
-/** Token accounts returned to the model per call; the total is always reported. */
-export const MAX_TOKEN_ACCOUNTS_FOR_MODEL = 20;
 
 const solanaAddress = z.string().max(64);
 
@@ -43,32 +39,7 @@ const getTokenBalancesTool = defineTool({
   },
 });
 
-const getOraclePriceTool = defineTool({
-  name: 'get_oracle_price',
-  description:
-    'Latest Pyth oracle price from its on-chain push feed, with confidence, publish time and age. Fails if older than 60 seconds.',
-  input: z.strictObject({
-    feed: z.string().max(80).describe('SOL/USD, BTC/USD, ETH/USD, USDC/USD, or a 32-byte hex Pyth feed id'),
-  }),
-  run: ({ feed }, context: SolanaToolContext & { signal: AbortSignal }) =>
-    getOraclePrice(context.rpc, feed, { signal: context.signal }),
-});
-
-const getTokenPriceTool = defineTool({
-  name: 'get_token_price',
-  description:
-    'USD price of a Solana mainnet token mint from Jupiter Price API V3. A market reference with no publish time or confidence.',
-  input: z.strictObject({ mint: solanaAddress.describe('Base58 mainnet mint address') }),
-  run: ({ mint }, context: SolanaToolContext & { signal: AbortSignal }) =>
-    getTokenPrice(mint, {
-      signal: context.signal,
-      ...(context.jupiterApiKey ? { apiKey: context.jupiterApiKey } : {}),
-    }),
-});
-
 export const READ_ONLY_SOLANA_TOOLS: readonly Tool<SolanaToolContext>[] = Object.freeze([
   getSolBalanceTool,
   getTokenBalancesTool,
-  getOraclePriceTool,
-  getTokenPriceTool,
 ]);

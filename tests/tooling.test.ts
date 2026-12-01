@@ -1,10 +1,8 @@
-// Offline: coding-agent configuration, documented commands and example argument safety. These do
+// Offline: coding-agent configuration, documented commands and public entry points. These do
 // not connect to the MCP server or install skills.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const SOLANA_MCP = 'https://mcp.solana.com/mcp';
@@ -53,24 +51,10 @@ test('every npm script the README documents exists and points at a file in the r
   }
 });
 
-test('a mistyped inspection is refused instead of becoming a purchase', () => {
-  const script = fileURLToPath(new URL('../examples/payments/purchase.ts', import.meta.url));
-  // npm run example:purchase --inspect <URL> (without "--") hands the script only the URL.
-  for (const args of [['http://localhost:4021/market-data'], ['--inspct'], ['--mainnet', 'extra']]) {
-    const run = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], {
-      env: {},
-      encoding: 'utf8',
-      timeout: 30_000,
-    });
-    assert.equal(run.status, 1, args.join(' '));
-    assert.match(run.stderr, /A purchase takes only --mainnet/);
-  }
-});
-
 test('AGENTS.md public entry points exist', () => {
   const agents = read('AGENTS.md');
   const line = agents.split('\n').find((l) => l.startsWith('Public entry points are')) ?? '';
   const entries = [...line.matchAll(/`([\w/-]+\.ts)`/g)].map((match) => match[1] ?? '');
-  assert.ok(entries.length >= 7);
+  assert.ok(entries.length >= 5);
   for (const entry of entries) assert.ok(existsSync(new URL(`../${entry}`, import.meta.url)), entry);
 });

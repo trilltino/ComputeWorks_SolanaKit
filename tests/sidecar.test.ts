@@ -33,12 +33,12 @@ import {
   getSidecarStatus,
   getSlotHashNonce,
   requestAttestedSignature,
-  signerRecordAddress,
   verifySidecarIdentity,
   AMD_MODE_B_INSTRUCTION_DATA_SIZE,
-  SidecarHttpError,
   VERIFIER_PROGRAM_ID,
 } from '../confidential-compute/index.ts';
+import { signerRecordAddress } from '../confidential-compute/accounts.ts';
+import { SidecarHttpError } from '../confidential-compute/sidecar.ts';
 import { parseSidecarStatus } from '../confidential-compute/sidecar.ts';
 import { createSidecarOperator } from '../confidential-compute/enrollment.ts';
 import { PACKET_DATA_SIZE } from '../solana/message.ts';

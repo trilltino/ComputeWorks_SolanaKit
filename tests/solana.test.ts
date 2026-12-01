@@ -1,36 +1,28 @@
-// Offline: validation, balances, prices and RPC retries. RPC and HTTP are faked or served on 127.0.0.1.
+// Offline: validation, balances, cluster identity and RPC retries. RPC and HTTP are faked or served on 127.0.0.1.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { address } from '@solana/kit';
 import { getSolBalance, getTokenBalances, TOKEN_PROGRAMS } from '../solana/balances.ts';
-import { getTokenPrice, JUPITER_PRICE_URL } from '../solana/jupiter.ts';
-import {
-  decodePriceUpdateV2,
-  getOraclePrice,
-  pythFeedAddress,
-  PYTH_FEEDS,
-  PYTH_RECEIVER_PROGRAM,
-  StalePriceError,
-} from '../solana/pyth.ts';
 import {
   decodeAccountData,
   createRpc,
   decodeBase64,
   deadlineSignal,
   formatUnits,
+  getClusterIdentity,
   getClusterNetwork,
   parseAddress,
   parseAmount,
   decodeClock,
+  readLimitedText,
   safeErrorMessage,
   SOLANA_NETWORKS,
   U64_MAX,
 } from '../solana/rpc.ts';
-import { account, clockBytes, delay, fakeRpc, rpcServer, SYSVAR, type Call } from './helpers.ts';
+import { clockBytes, delay, fakeRpc, rpcServer, SYSVAR, type Call } from './helpers.ts';
 
 const WALLET = 'CKPKJWNdJEqa81x7CkZ14BVPiY6y16Sxs7owznqtWYp5';
 const MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
-const SOL_FEED = PYTH_FEEDS['SOL/USD'];
 
 test('addresses: decoded 32-byte length, not string length; non-strings rejected', () => {
   assert.equal(parseAddress(WALLET), WALLET);
@@ -346,211 +338,41 @@ test('token balances: one failing program fails the call and cancels the other r
   assert.equal(otherAborted, true);
 });
 
-function jsonFetch(
-  body: unknown,
-  status = 200,
-  seen: { url: string; headers: Headers }[] = [],
-  headers: Record<string, string> = {},
-): typeof fetch {
-  return async (input, init) => {
-    seen.push({ url: String(input), headers: new Headers(init?.headers) });
-    return new Response(typeof body === 'string' ? body : JSON.stringify(body), {
-      status,
-      headers: { 'content-type': 'application/json', ...headers },
-    });
-  };
-}
-
-test('Jupiter: official endpoint, validated response, no invented timestamp or confidence', async () => {
-  const seen: { url: string; headers: Headers }[] = [];
-  const mint = 'So11111111111111111111111111111111111111112';
-  const item = { usdPrice: 71.5, blockId: 475556414, createdAt: '2024-06-05T08:55:25.527Z', decimals: 9 };
-  const price = await getTokenPrice(mint, { apiKey: 'k', fetch: jsonFetch({ [mint]: item }, 200, seen) });
-  assert.deepEqual(
-    [price.usdPrice, price.priceSlot, price.publishTime, price.confidence, price.market],
-    [71.5, '475556414', null, null, 'solana-mainnet'],
-  );
-  assert.ok(seen[0]?.url.startsWith(JUPITER_PRICE_URL));
-  assert.equal(seen[0]?.headers.get('x-api-key'), 'k');
-  await getTokenPrice(mint, { fetch: jsonFetch({ [mint]: item }, 200, seen) });
-  assert.equal(seen[1]?.headers.get('x-api-key'), null);
-  assert.equal(
-    (await getTokenPrice(mint, { fetch: jsonFetch({ [mint]: { ...item, blockId: null } }) })).priceSlot,
-    null,
-  );
-  for (const body of [
-    {},
-    { [mint]: { usdPrice: '71.5' } },
-    { [mint]: { usdPrice: -1 } },
-    { [mint]: { ...item, blockId: 1.5 } },
-    [],
-    'x',
-    'not json',
-  ]) {
-    await assert.rejects(getTokenPrice(mint, { fetch: jsonFetch(body) }), Error, JSON.stringify(body));
-  }
-  await assert.rejects(getTokenPrice(mint, { fetch: jsonFetch({}, 500) }), /HTTP 500/);
-});
-
-test('Jupiter: oversized responses are refused before parsing', async () => {
-  const mint = 'So11111111111111111111111111111111111111112';
-  await assert.rejects(
-    getTokenPrice(mint, { fetch: jsonFetch('{}', 200, [], { 'content-length': '10000000' }) }),
-    /larger than/,
-  );
-  const big = `{"pad":"${'x'.repeat(70_000)}"}`;
-  await assert.rejects(
-    getTokenPrice(mint, { fetch: async () => new Response(new Blob([big]).stream()) }),
-    /larger than/,
-  );
-});
-
-function priceUpdate(
-  o: {
-    feed?: string;
-    level?: number;
-    price?: bigint;
-    conf?: bigint;
-    expo?: number;
-    publish?: bigint;
-    posted?: bigint;
-    size?: number;
-  } = {},
-): Uint8Array {
-  const level = o.level ?? 1;
-  const d = new Uint8Array(o.size ?? 134);
-  d.set([34, 241, 35, 99, 157, 126, 244, 205]);
-  const v = new DataView(d.buffer);
-  let p = 40;
-  d[p] = level;
-  p += level === 0 ? 2 : 1;
-  d.set(Buffer.from(o.feed ?? SOL_FEED, 'hex'), p);
-  p += 32;
-  v.setBigInt64(p, o.price ?? 7123000116n, true);
-  p += 8;
-  v.setBigUint64(p, o.conf ?? 2300592n, true);
-  p += 8;
-  v.setInt32(p, o.expo ?? -8, true);
-  p += 4;
-  v.setBigInt64(p, o.publish ?? 1_000_000n, true);
-  p += 8 + 24;
-  if (p + 8 <= d.length) v.setBigUint64(p, o.posted ?? 42n, true);
-  return d;
-}
-
-function oracleRpc(
-  data: Uint8Array,
-  now: bigint,
-  o: { owner?: string; clockOwner?: string; clockSlot?: bigint; contextSlot?: bigint } = {},
-  calls: Call[] = [],
-) {
-  return fakeRpc(
-    {
-      getMultipleAccounts: () => ({
-        context: { slot: o.contextSlot ?? 50n },
-        value: [
-          account(o.owner ?? PYTH_RECEIVER_PROGRAM, data),
-          account(o.clockOwner ?? SYSVAR, clockBytes(o.clockSlot ?? 50n, now)),
-        ],
+test('cluster identity: a Surfpool simulator reporting the mainnet genesis hash is identified', async () => {
+  const mainnet = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+  const devnet = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+  const cluster = (genesis: string, surfnet: boolean) =>
+    fakeRpc({
+      getGenesisHash: () => genesis,
+      getVersion: () => ({
+        'feature-set': 565236538,
+        'solana-core': '4.2.2',
+        ...(surfnet ? { 'surfnet-version': '1.6.0' } : {}),
       }),
-    },
-    calls,
-  );
-}
-
-test('oracle price: exact decimals, confidence and publish time from one snapshot', async () => {
-  const calls: Call[] = [];
-  const result = await getOraclePrice(oracleRpc(priceUpdate(), 1_000_010n, {}, calls), 'sol/usd');
-  assert.equal(calls.length, 1);
-  assert.equal((calls[0]?.params[0] as string[])[1], 'SysvarC1ock11111111111111111111111111111111');
-  assert.equal(result.account, '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE');
-  assert.deepEqual(
-    [
-      result.asset,
-      result.quoteCurrency,
-      result.price,
-      result.confidence,
-      result.ageSeconds,
-      result.postedSlot,
-    ],
-    ['SOL', 'USD', '71.23000116', '0.02300592', 10, '42'],
-  );
-  assert.equal(result.publishTime, new Date(1_000_000_000).toISOString());
+    });
+  // Answers recorded from https://402.surfnet.dev:8899 on 2026-11-30: mainnet genesis, surfnet-version 1.6.0.
+  assert.deepEqual(await getClusterIdentity(cluster(mainnet, true)), {
+    network: SOLANA_NETWORKS.mainnet,
+    simulator: 'surfnet',
+  });
+  assert.deepEqual(await getClusterIdentity(cluster(mainnet, false)), {
+    network: SOLANA_NETWORKS.mainnet,
+    simulator: null,
+  });
+  assert.deepEqual(await getClusterIdentity(cluster(devnet, false)), {
+    network: SOLANA_NETWORKS.devnet,
+    simulator: null,
+  });
 });
 
-test('oracle price: freshness, future timestamps and configuration bounds', async () => {
-  await getOraclePrice(oracleRpc(priceUpdate(), 1_000_060n), SOL_FEED); // exactly 60 s: allowed
-  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate(), 1_000_061n), SOL_FEED), StalePriceError);
-  assert.equal((await getOraclePrice(oracleRpc(priceUpdate(), 999_940n), SOL_FEED)).ageSeconds, -60); // clock 60 s behind: tolerated
+test('limited reads: oversized responses are refused by declared length and while streaming', async () => {
+  assert.equal(await readLimitedText(new Response('ok'), 2), 'ok');
   await assert.rejects(
-    getOraclePrice(oracleRpc(priceUpdate(), 999_939n), SOL_FEED),
-    /ahead of the cluster clock/,
+    readLimitedText(new Response('{}', { headers: { 'content-length': '10000000' } }), 65_536),
+    /larger than/,
   );
   await assert.rejects(
-    getOraclePrice(oracleRpc(priceUpdate(), 1_000_005n), SOL_FEED, { maxAgeSeconds: 0 }),
-    StalePriceError,
+    readLimitedText(new Response(new Blob(['x'.repeat(70_000)]).stream()), 65_536),
+    /larger than/,
   );
-  for (const maxAgeSeconds of [-1, 1.5, NaN, Infinity, 31_536_001]) {
-    await assert.rejects(
-      getOraclePrice(oracleRpc(priceUpdate(), 1_000_000n), SOL_FEED, { maxAgeSeconds }),
-      RangeError,
-    );
-  }
-  await assert.rejects(
-    getOraclePrice(oracleRpc(priceUpdate(), 1_000_000n), SOL_FEED, { maxFutureSeconds: -5 }),
-    RangeError,
-  );
-  await assert.rejects(
-    getOraclePrice(oracleRpc(priceUpdate(), 1_000_000n), SOL_FEED, { shard: 70_000 }),
-    RangeError,
-  );
-});
-
-test('oracle price: exponent, price, timestamp and account checks', async () => {
-  const now = 1_000_000n;
-  const rejects = (data: Uint8Array, pattern: RegExp, o = {}, opts = {}) =>
-    assert.rejects(getOraclePrice(oracleRpc(data, now, o), SOL_FEED, opts), pattern);
-  await rejects(priceUpdate({ expo: 33 }), /exponent 33/);
-  await rejects(priceUpdate({ expo: -33 }), /exponent -33/);
-  await rejects(priceUpdate({ expo: 2_147_483_647 }), /exponent/);
-  assert.equal(
-    (await getOraclePrice(oracleRpc(priceUpdate({ expo: 2, price: 3n }), now), SOL_FEED)).price,
-    '300',
-  );
-  assert.equal(
-    (await getOraclePrice(oracleRpc(priceUpdate({ expo: -32, price: 1n }), now), SOL_FEED)).price,
-    `0.${'0'.repeat(31)}1`,
-  );
-  await rejects(priceUpdate({ price: 0n }), /not positive/);
-  await rejects(priceUpdate({ price: -5n }), /not positive/);
-  assert.equal(
-    (
-      await getOraclePrice(oracleRpc(priceUpdate({ price: -5n }), now), SOL_FEED, {
-        requirePositivePrice: false,
-      })
-    ).price,
-    '-0.00000005',
-  );
-  await rejects(
-    priceUpdate({ publish: 0n }),
-    /publish time is invalid/,
-    {},
-    { maxFutureSeconds: 31_536_000, maxAgeSeconds: 31_536_000 },
-  );
-  await rejects(priceUpdate({ publish: 2n ** 62n }), /publish time is invalid/);
-  await rejects(priceUpdate(), /not owned/, { owner: MINT });
-  await rejects(priceUpdate({ feed: PYTH_FEEDS['BTC/USD'] }), /different feed/);
-  await rejects(priceUpdate({ level: 0 }), /partially verified/);
-  await rejects(priceUpdate({ size: 133 }), /PriceUpdateV2/);
-  await rejects(new Uint8Array(134), /PriceUpdateV2/);
-  await rejects(priceUpdate(), /Clock sysvar account is malformed/, { clockOwner: MINT });
-  await rejects(priceUpdate(), /ahead of the RPC context slot/, { clockSlot: 51n });
-  await rejects(priceUpdate({ posted: 51n }), /posted after/);
-  await assert.rejects(getOraclePrice(oracleRpc(priceUpdate(), now), 'not-a-feed'), TypeError);
-});
-
-test('Pyth push-feed address and decoder match the live SOL/USD account layout', async () => {
-  assert.equal(await pythFeedAddress(SOL_FEED), '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE');
-  const u = decodePriceUpdateV2(priceUpdate({ expo: 2, price: 3n }));
-  assert.deepEqual([u.price, u.exponent, u.verificationLevel, u.postedSlot], [3n, 2, 'full', 42n]);
 });

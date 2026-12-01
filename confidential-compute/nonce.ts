@@ -8,7 +8,7 @@ import { decodeAccountData, deadlineSignal, type ReadOptions, type SolanaRpc } f
 export const MAX_NONCE_AGE_SLOTS = 150n;
 const SYSVAR_PROGRAM = 'Sysvar1111111111111111111111111111111111111';
 
-export interface SlotHashNonce {
+interface SlotHashNonce {
   /** Slot of the newest SlotHashes entry. */
   slot: bigint;
   /** Its bank hash: 32 bytes. */

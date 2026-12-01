@@ -126,7 +126,7 @@ export async function getClusterNetwork(rpc: SolanaRpc, options: CallOptions = {
   return `solana:${genesisHash.slice(0, 32)}`;
 }
 
-export interface ClusterIdentity {
+interface ClusterIdentity {
   /** CAIP-2 network from the genesis hash. */
   network: string;
   /** Surfpool may retain mainnet's genesis hash, so getVersion must identify it separately. */

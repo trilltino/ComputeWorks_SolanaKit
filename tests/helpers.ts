@@ -3,26 +3,12 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  AccountRole,
-  appendTransactionMessageInstructions,
   createSolanaRpcFromTransport,
-  createTransactionMessage,
   getAddressDecoder,
   getAddressEncoder,
-  getBase58Decoder,
-  getBase64EncodedWireTransaction,
-  partiallySignTransaction,
-  partiallySignTransactionMessageWithSigners,
-  pipe,
-  setTransactionMessageFeePayer,
-  setTransactionMessageLifetimeUsingBlockhash,
   type Address,
   type Blockhash,
-  type Instruction,
-  type KeyPairSigner,
 } from '@solana/kit';
-import { TOKEN_PROGRAMS } from '../solana/balances.ts';
-import { associatedTokenAddress, COMPUTE_BUDGET_PROGRAM, MEMO_PROGRAM } from '../x402/exact.ts';
 
 export type Handler = (params: unknown[], signal?: AbortSignal) => unknown;
 export type Call = { method: string; params: unknown[] };
@@ -146,7 +132,7 @@ export interface HttpFailure {
 
 /**
  * A minimal JSON-RPC server on 127.0.0.1, for code that builds its own RPC client from a
- * URL (createRpc, the x402 SDK). `intercept` may answer a call with an HTTP failure instead.
+ * URL (createRpc). `intercept` may answer a call with an HTTP failure instead.
  */
 export async function rpcServer(
   handlers: Record<string, (params: unknown[]) => unknown>,
@@ -184,79 +170,5 @@ export async function rpcServer(
         server.closeAllConnections();
         server.close(() => resolve());
       }),
-  };
-}
-
-export function mintBytes(decimals: number): Uint8Array {
-  const d = new Uint8Array(82);
-  d[44] = decimals;
-  d[45] = 1;
-  return d;
-}
-
-export interface PaymentTx {
-  /** Base64 wire transaction signed by the buyer only (what the buyer sends). */
-  buyerSigned: string;
-  /** The same message also signed by the fee payer (what lands on-chain). */
-  landed: string;
-  /** Fee payer's signature: the transaction id. */
-  signature: string;
-}
-
-export async function paymentTx(o: {
-  payer: KeyPairSigner;
-  feePayer: KeyPairSigner;
-  payTo: Address;
-  mint: Address;
-  amount: bigint;
-  destinationOwner?: Address;
-  sourceOwner?: Address;
-  extra?: Instruction[];
-  omitPayerSignature?: boolean;
-}): Promise<PaymentTx> {
-  const program = TOKEN_PROGRAMS['spl-token'];
-  const source = await associatedTokenAddress(o.sourceOwner ?? o.payer.address, o.mint, program);
-  const destination = await associatedTokenAddress(o.destinationOwner ?? o.payTo, o.mint, program);
-  const data = new Uint8Array(10);
-  data[0] = 12;
-  new DataView(data.buffer).setBigUint64(1, o.amount, true);
-  data[9] = 6;
-  const authority = o.omitPayerSignature
-    ? { address: o.payer.address, role: AccountRole.READONLY }
-    : { address: o.payer.address, role: AccountRole.READONLY_SIGNER, signer: o.payer };
-  const transfer: Instruction = {
-    programAddress: program,
-    accounts: [
-      { address: source, role: AccountRole.WRITABLE },
-      { address: o.mint, role: AccountRole.READONLY },
-      { address: destination, role: AccountRole.WRITABLE },
-      authority,
-    ],
-    data,
-  };
-  const message = pipe(
-    createTransactionMessage({ version: 0 }),
-    (m) => setTransactionMessageFeePayer(o.feePayer.address, m),
-    (m) =>
-      setTransactionMessageLifetimeUsingBlockhash({ blockhash: BLOCKHASH, lastValidBlockHeight: 100n }, m),
-    (m) =>
-      appendTransactionMessageInstructions(
-        [
-          { programAddress: COMPUTE_BUDGET_PROGRAM, data: Uint8Array.of(2, 0x40, 0x0d, 0x03, 0x00) },
-          transfer,
-          { programAddress: MEMO_PROGRAM, data: new TextEncoder().encode('0123456789abcdef') },
-          ...(o.extra ?? []),
-        ],
-        m,
-      ),
-  );
-  const buyer = await partiallySignTransactionMessageWithSigners(message);
-  const landed = await partiallySignTransaction([o.feePayer.keyPair], buyer);
-  const feePayerSignature = landed.signatures[o.feePayer.address];
-  if (!feePayerSignature) throw new Error('fee payer did not sign');
-  return {
-    buyerSigned: getBase64EncodedWireTransaction(buyer),
-    landed: getBase64EncodedWireTransaction(landed),
-    signature: getBase58Decoder().decode(feePayerSignature),
   };
 }

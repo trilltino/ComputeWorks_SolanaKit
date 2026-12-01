@@ -54,7 +54,7 @@ const SNP_REPORT_SIZE = 1184;
  */
 export const AMD_MODE_B_INSTRUCTION_DATA_SIZE = 8 + 72 + SNP_REPORT_SIZE + 1;
 
-export interface VerifierInstruction {
+interface VerifierInstruction {
   index: number;
   name: string;
   discriminator: string;
@@ -69,7 +69,7 @@ export interface VerifierInstruction {
   malformed?: string;
 }
 
-export interface ModeBPair {
+interface ModeBPair {
   verifierIndex: number;
   consumerIndex: number;
   consumerProgram: Address | null;
@@ -82,13 +82,13 @@ export interface ModeBPair {
   note?: string;
 }
 
-export interface MessageInspection {
+interface MessageInspection {
   programs: Address[];
   verifierInstructions: VerifierInstruction[];
   modeB: ModeBPair[];
 }
 
-export interface TransactionInspection extends MessageInspection {
+interface TransactionInspection extends MessageInspection {
   signature: string;
   /** Commitment the transaction was read at. Only 'finalized' cannot be rolled back. */
   commitment: 'confirmed' | 'finalized';

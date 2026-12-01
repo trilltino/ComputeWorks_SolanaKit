@@ -19,7 +19,7 @@ export interface Tool<Context = unknown, Schema extends z.ZodType = z.ZodType> {
   run(input: z.output<Schema>, context: Context & { signal: AbortSignal }): unknown;
 }
 
-export interface ToolDefinition {
+interface ToolDefinition {
   name: string;
   description: string;
   /** JSON Schema of the input, without `$schema`, as model providers expect. */
@@ -32,7 +32,7 @@ export interface ToolRegistry<Context = unknown> {
   get(name: string): Tool<Context> | undefined;
 }
 
-export interface ToolLimits {
+interface ToolLimits {
   maxArgumentBytes: number;
   maxResultBytes: number;
   timeoutMs: number;

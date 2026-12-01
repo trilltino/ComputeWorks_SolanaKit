@@ -13,7 +13,7 @@ import {
 /** Largest serialized legacy or v0 transaction a cluster accepts (bytes). */
 export const PACKET_DATA_SIZE = 1232;
 
-export interface CompiledInstruction {
+interface CompiledInstruction {
   programIndex: number;
   accountIndices: readonly number[];
   data: Uint8Array;
@@ -39,7 +39,7 @@ export interface DecodedTransaction {
 }
 
 /** A transaction read from RPC: the wire transaction plus what its execution loaded. */
-export interface DecodedRpcTransaction extends DecodedTransaction {
+interface DecodedRpcTransaction extends DecodedTransaction {
   /** Kit's form, for walkInstructions() from @solana/kit. */
   compiledMessage: CompiledTransactionMessage;
   /** Lookup-table addresses recorded in the transaction's own metadata, not fetched again. */

@@ -45,7 +45,7 @@ export const TRUSTED_PLATFORMS: Readonly<Record<string, number>> = Object.freeze
 // GCP and TDX store a 32-byte digest followed by 16 zero bytes.
 const DIGEST_MEASUREMENT_PLATFORMS: ReadonlySet<number> = new Set([3, 5]);
 
-export interface AttestedSigner {
+interface AttestedSigner {
   signer: Address;
   platform: number;
   /** 48 bytes, hex. */
@@ -61,13 +61,13 @@ export interface AttestedSigner {
   expiresUnix: bigint;
 }
 
-export interface Check {
+interface Check {
   name: string;
   ok: boolean;
   detail: string;
 }
 
-export interface SignerSnapshot {
+interface SignerSnapshot {
   signer: Address;
   verifierProgramId: Address;
   contextSlot: bigint;

@@ -55,7 +55,7 @@ export async function runToolLoop<Context>(
     {
       role: 'system',
       content:
-        'You answer questions about Solana using the tools. Never invent balances or prices; if a tool fails, say so.',
+        'You answer questions about Solana using the tools. Never invent balances; if a tool fails, say so.',
     },
     { role: 'user', content: question },
   ];
@@ -137,7 +137,6 @@ async function main() {
   const context: SolanaToolContext & { signal: AbortSignal } = {
     rpc: createRpc(process.env.SOLANA_RPC_URL),
     signal: AbortSignal.timeout(LIMITS.sessionDeadlineMs),
-    ...(process.env.JUPITER_API_KEY ? { jupiterApiKey: process.env.JUPITER_API_KEY } : {}),
   };
   const answer = await runToolLoop(client, model, question, registry, context, (line) => console.error(line));
   console.log(answer);

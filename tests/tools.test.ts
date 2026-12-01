@@ -6,11 +6,7 @@ import type { ChatCompletion } from 'openai/resources/chat/completions';
 import { LIMITS, runToolLoop, type ChatClient } from '../examples/starter/agent.ts';
 import { formatLamportsTool, OFFLINE_PROPOSED_CALL } from '../examples/starter/custom-tool.ts';
 import { createRegistry, defineTool, runTool } from '../tools/index.ts';
-import {
-  MAX_TOKEN_ACCOUNTS_FOR_MODEL,
-  READ_ONLY_SOLANA_TOOLS,
-  type SolanaToolContext,
-} from '../tools/solana.ts';
+import { READ_ONLY_SOLANA_TOOLS, type SolanaToolContext } from '../tools/solana.ts';
 import { TOKEN_PROGRAMS } from '../solana/balances.ts';
 import { delay, fakeRpc, type Call } from './helpers.ts';
 
@@ -47,7 +43,6 @@ test('malformed tool requests come back as errors, never exceptions', async () =
     ['get_sol_balance', `{"address":"${WALLET}","__proto__":{"x":1}}`, /Unrecognized key/],
     ['get_sol_balance', JSON.stringify({ address: '1'.repeat(31) }), /not a valid Solana address/],
     ['get_sol_balance', JSON.stringify({ address: 'x'.repeat(65) }), /invalid arguments/],
-    ['get_oracle_price', JSON.stringify({ feed: 'DOGE' }), /feed id/],
   ];
   for (const [name, args, pattern] of cases) {
     const r = await runTool(registry, name, args, ctx);
@@ -89,12 +84,7 @@ test('the offline starter validates a proposed call and derives JSON Schema from
 
 test('every default tool has a closed, read-only schema', () => {
   const defs = registry.definitions;
-  assert.deepEqual(defs.map((d) => d.name).sort(), [
-    'get_oracle_price',
-    'get_sol_balance',
-    'get_token_balances',
-    'get_token_price',
-  ]);
+  assert.deepEqual(defs.map((d) => d.name).sort(), ['get_sol_balance', 'get_token_balances']);
   for (const d of defs) {
     assert.equal(d.inputSchema.additionalProperties, false);
     assert.equal(d.inputSchema.$schema, undefined);
@@ -190,10 +180,7 @@ test('token balances are truncated for the model, with the total reported', asyn
   const r = await runTool(registry, 'get_token_balances', JSON.stringify({ owner: WALLET }), { rpc });
   assert.ok(r.ok);
   const result = r.result as { totalAccounts: number; truncated: boolean; accounts: unknown[] };
-  assert.deepEqual(
-    [result.totalAccounts, result.truncated, result.accounts.length],
-    [25, true, MAX_TOKEN_ACCOUNTS_FOR_MODEL],
-  );
+  assert.deepEqual([result.totalAccounts, result.truncated, result.accounts.length], [25, true, 20]);
 });
 
 function greedyModel(callsPerResponse: number) {

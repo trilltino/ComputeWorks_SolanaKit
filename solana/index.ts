@@ -7,28 +7,9 @@ export {
   parseAmount,
   parseHttpUrl,
   safeErrorMessage,
-  type CallOptions,
-  type ClusterIdentity,
-  type ReadOptions,
   type SolanaRpc,
 } from './rpc.ts';
-export {
-  getSolBalance,
-  getTokenBalances,
-  type SolBalance,
-  type TokenBalance,
-  type TokenBalances,
-  type TokenProgramName,
-} from './balances.ts';
-export {
-  getOraclePrice,
-  parseFeedId,
-  PYTH_FEEDS,
-  StalePriceError,
-  type OracleOptions,
-  type OraclePrice,
-} from './pyth.ts';
-export { getTokenPrice, type JupiterOptions, type TokenPrice } from './jupiter.ts';
+export { getSolBalance, getTokenBalances } from './balances.ts';
 export {
   buildSolTransfer,
   confirmTransaction,
@@ -38,16 +19,5 @@ export {
   signTransaction,
   submitTransaction,
   verifyMessage,
-  type Confirmation,
-  type SignedTransaction,
 } from './signer.ts';
-export {
-  decodeMessage,
-  decodeRpcTransaction,
-  decodeWireTransaction,
-  PACKET_DATA_SIZE,
-  type CompiledInstruction,
-  type CompiledMessage,
-  type DecodedRpcTransaction,
-  type DecodedTransaction,
-} from './message.ts';
+export { decodeMessage, decodeWireTransaction, PACKET_DATA_SIZE } from './message.ts';

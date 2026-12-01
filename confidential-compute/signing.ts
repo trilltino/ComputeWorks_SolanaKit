@@ -14,7 +14,7 @@ import { errorReason, sidecarRequest, SidecarHttpError, type SidecarClient } fro
 
 const MAX_SIGN_RESPONSE_BYTES = 8_192;
 
-export interface AttestedSignature {
+interface AttestedSignature {
   signer: Address;
   signature: Signature;
   /** Base64 wire transaction: the request's message and signatures plus the workload signature. */

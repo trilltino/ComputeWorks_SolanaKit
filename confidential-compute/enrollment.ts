@@ -14,7 +14,7 @@ import {
 const TOKEN = /^[A-Za-z0-9_-]{32,128}$/;
 const MAX_ENROLLMENT_RESPONSE_BYTES = 4_096;
 
-export type EnrollmentOutcome =
+type EnrollmentOutcome =
   /** POST /v1/attest succeeded. `simulated` means dry run: nothing was registered and signing stays disabled. */
   | {
       status: 'enrolled';
@@ -35,12 +35,12 @@ export type EnrollmentOutcome =
   /** No usable response. The enrolment may or may not have happened: check on chain. */
   | { status: 'unknown'; reason: string };
 
-export interface SidecarOperator {
+interface SidecarOperator {
   attest(options?: CallOptions): Promise<EnrollmentOutcome>;
   renew(options?: CallOptions): Promise<EnrollmentOutcome>;
 }
 
-export interface SidecarOperatorConfig {
+interface SidecarOperatorConfig {
   /** A file readable only by the operator, holding 32 to 128 URL-safe characters. */
   tokenFile: string;
   url?: string;

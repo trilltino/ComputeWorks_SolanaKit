@@ -15,9 +15,9 @@ export const TOKEN_PROGRAMS = {
   'spl-token': address('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),
   'spl-token-2022': address('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'),
 } as const;
-export type TokenProgramName = keyof typeof TOKEN_PROGRAMS;
+type TokenProgramName = keyof typeof TOKEN_PROGRAMS;
 
-export interface SolBalance {
+interface SolBalance {
   address: string;
   lamports: string;
   sol: string;
@@ -41,7 +41,7 @@ export async function getSolBalance(
   };
 }
 
-export interface TokenBalance {
+interface TokenBalance {
   account: string;
   mint: string;
   program: TokenProgramName;
@@ -57,7 +57,7 @@ export interface TokenBalance {
   rpcUiAmountString: string;
 }
 
-export interface TokenBalances {
+interface TokenBalances {
   owner: string;
   /**
    * Context slot of each program's query. The two queries run concurrently and are

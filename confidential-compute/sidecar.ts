@@ -24,11 +24,11 @@ export const DEFAULT_SIDECAR_URL = 'http://127.0.0.1:8080';
 const MAX_SIDECAR_REQUEST_BYTES = 65_536;
 const MAX_STATUS_RESPONSE_BYTES = 8_192;
 
-export type EnclaveMode =
+type EnclaveMode =
   'amd_sev_snp' | 'aws_nitro' | 'gcp_confidential_space' | 'nvidia_gpu' | 'intel_tdx' | 'mock';
 
 // Sidecar session states from server.rs; simulated mode cannot sign.
-export type SidecarAttestationStatus = 'unattested' | 'simulated' | 'active' | 'expired' | 'unknown';
+type SidecarAttestationStatus = 'unattested' | 'simulated' | 'active' | 'expired' | 'unknown';
 
 export type SidecarRoute = '/v1/status' | '/v1/sign' | '/v1/attest' | '/v1/renew';
 
@@ -56,7 +56,7 @@ export interface SidecarClient {
   readonly fetch: typeof fetch;
 }
 
-export interface SidecarStatus {
+interface SidecarStatus {
   enclaveMode: EnclaveMode;
   publicKey: Address;
   attestationStatus: SidecarAttestationStatus;
@@ -71,7 +71,7 @@ export interface SidecarStatus {
   remainingSeconds: bigint | null;
 }
 
-export interface SidecarIdentity {
+interface SidecarIdentity {
   status: SidecarStatus;
   sidecarReportsActive: boolean;
   backendMatches: boolean;

@@ -5,8 +5,6 @@ export {
   defineTool,
   runTool,
   type Tool,
-  type ToolDefinition,
-  type ToolLimits,
   type ToolRegistry,
   type ToolResult,
 } from './registry.ts';

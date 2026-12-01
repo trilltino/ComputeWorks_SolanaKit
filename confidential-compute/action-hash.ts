@@ -54,7 +54,7 @@ const u32 = (n: number): Uint8Array => {
   return b;
 };
 
-export interface ActionAccount {
+interface ActionAccount {
   address: Address;
   isSigner: boolean;
   isWritable: boolean;
