@@ -1,12 +1,5 @@
 // npm run starter:model -- "<question>"
-// The starter: a model answers questions with the read-only Solana tools. The model runs
-// off-chain and only proposes tool calls; this process validates and runs them through
-// the registry in tools/. Your harness decides which tools exist and who may use them.
-//
-// Uses the OpenAI Chat Completions API, or any OpenAI-compatible server (for example a
-// local model) through OPENAI_BASE_URL. For Claude or Gemini, replace the create() call:
-// Claude returns tool_use blocks (name, input) and takes tool_result blocks back; Gemini
-// returns functionCall parts. Pass each name and JSON.stringify(input) to runTool.
+// Bounded model loop over validated, read-only Solana tools; the harness selects allowed tools.
 import { pathToFileURL } from 'node:url';
 import OpenAI from 'openai';
 import type {

@@ -1,11 +1,5 @@
 // npm run example:action-commitment -- [<INSTRUCTION_DATA_HEX>]
-// For one consumer instruction, computes the V3 action hash and the Mode B commitment
-// SHA-256(slotHash || actionHash || consumer) over the newest SlotHashes entry: the 32 bytes a
-// Mode B hardware report must bind (REPORT_DATA[32..64] on AMD SEV-SNP, the document nonce on AWS
-// Nitro). Reads two RPC values; signs and sends nothing, and cannot produce the report itself:
-// only code inside a confidential VM or enclave can.
-// The consumer is ATTESTATION_CONSUMER_PROGRAM_ID (default: upstream's devnet reference consumer);
-// the instruction's only account is a throwaway fee payer that signs.
+// Computes a Mode B V3 commitment from a recent slot hash; it does not create evidence or sign.
 import {
   AccountRole,
   appendTransactionMessageInstruction,

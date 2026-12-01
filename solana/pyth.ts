@@ -1,6 +1,5 @@
-// Pyth oracle prices read from the sponsored push-feed accounts on Solana, with the
-// Clock sysvar from the same RPC snapshot. (Pyth's Hermes HTTP API needs an API key.)
-// Prices are exact integers with a decimal exponent; nothing is converted to floats.
+// Exact Pyth prices from sponsored push-feed accounts and Clock in one RPC snapshot.
+// Values remain integer-plus-exponent; nothing is converted to floats.
 import { address, getProgramDerivedAddress } from '@solana/kit';
 import {
   decodeAccountData,
@@ -31,12 +30,7 @@ const isKnownFeed = (name: string): name is KnownFeed => Object.hasOwn(PYTH_FEED
 /** Anchor discriminator sha256("account:PriceUpdateV2")[0..8]. The account is always allocated at 134 bytes. */
 const PRICE_UPDATE_V2 = Uint8Array.from([34, 241, 35, 99, 157, 126, 244, 205]);
 const PRICE_UPDATE_V2_SIZE = 134;
-/**
- * This kit's supported exponent range, not a protocol limit: Pyth publishes no bound,
- * and live feeds use small negative exponents (SOL/USD: -8). Exponents outside it are
- * refused before any scaling, so an untrusted account cannot force a huge `10n ** exponent`
- * or an enormous decimal string.
- */
+// Local safety bound, not a Pyth limit: reject extreme exponents before scaling untrusted data.
 const MIN_SUPPORTED_EXPONENT = -32;
 const MAX_SUPPORTED_EXPONENT = 32;
 const MAX_UNIX_SECONDS = 253_402_300_799n; // 9999-12-31, the last date toISOString() can print in four digits
@@ -138,11 +132,7 @@ function seconds(value: number | undefined, fallback: number, label: string): bi
   return BigInt(resolved);
 }
 
-/**
- * Latest Pyth price from the sponsored push-feed account. The price account and the
- * Clock sysvar come from one getMultipleAccounts call, so the age is measured against
- * the same snapshot. Refuses stale, future-dated, partially verified or malformed updates.
- */
+/** Read price and Clock together; reject stale, future, partial or malformed updates. */
 export async function getOraclePrice(
   rpc: SolanaRpc,
   feed: unknown,

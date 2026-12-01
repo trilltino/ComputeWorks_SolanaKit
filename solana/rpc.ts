@@ -77,11 +77,7 @@ export function parseHttpUrl(input: string | URL, label: string): URL {
   return url;
 }
 
-/**
- * Devnet unless a URL is given; never falls back to mainnet. Read-only calls that
- * meet HTTP 429, 502, 503 or 504 are retried up to twice, honouring Retry-After
- * (capped at 5 s) and the caller's deadline.
- */
+/** Devnet by default; retry selected read failures only, never state-changing calls. */
 export function createRpc(url?: string) {
   const endpoint = url ? parseHttpUrl(url, 'RPC URL').href : DEVNET_RPC_URL;
   return createSolanaRpcFromTransport(withReadRetries(createDefaultRpcTransport({ url: endpoint })));
@@ -124,11 +120,7 @@ export function deadlineSignal(options: CallOptions = {}): AbortSignal {
   return options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 }
 
-/**
- * The CAIP-2 network of the cluster behind `rpc`, from its genesis hash. One RPC call.
- * A Surfpool simulator reports the genesis hash of the cluster it forks: use
- * getClusterIdentity to tell it apart.
- */
+/** CAIP-2 from genesis hash only; use getClusterIdentity to detect Surfpool. */
 export async function getClusterNetwork(rpc: SolanaRpc, options: CallOptions = {}): Promise<string> {
   const genesisHash = await rpc.getGenesisHash().send({ abortSignal: deadlineSignal(options) });
   return `solana:${genesisHash.slice(0, 32)}`;
@@ -137,11 +129,7 @@ export async function getClusterNetwork(rpc: SolanaRpc, options: CallOptions = {
 export interface ClusterIdentity {
   /** CAIP-2 network from the genesis hash. */
   network: string;
-  /**
-   * 'surfnet' when getVersion reports `surfnet-version`: a Surfpool simulator (pay.sh's
-   * sandbox is one) that forks mainnet, keeps mainnet's genesis hash and mints, and issues
-   * blockhashes starting with SURFNETxSAFEHASH. It is not the real cluster.
-   */
+  /** Surfpool may retain mainnet's genesis hash, so getVersion must identify it separately. */
   simulator: 'surfnet' | null;
 }
 
@@ -172,10 +160,7 @@ export function parseAddress(value: unknown, label = 'address'): Address {
 
 const U64_DIGITS = /^(0|[1-9][0-9]{0,19})$/;
 
-/**
- * A lamport or SPL token amount: a u64 given as a canonical decimal string (the JSON
- * form) or a bigint. Numbers are refused because they cannot represent every u64.
- */
+/** Parse a u64 bigint or canonical decimal string; JSON numbers are never exact enough. */
 export function parseAmount(value: unknown, label = 'amount', { positive = false } = {}): bigint {
   let amount: bigint;
   if (typeof value === 'bigint') amount = value;
@@ -279,12 +264,7 @@ const AUTH_SCHEME_PATTERN = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 const SECRET_PARAMETER_PATTERN =
   /\b(api[-_]?key|access[-_]?token|token|secret|password|authorization)(["']?\s*[:=]\s*["']?)[^\s"',;&]+/gi;
 
-/**
- * A message that is safer to print or hand to a model. RPC transport errors become
- * their HTTP status; URLs, bearer tokens and key=value secrets are removed; the text is
- * shortened. Redaction cannot recognise every secret, so never put credentials in
- * error messages of your own.
- */
+/** Redact and bound errors for logs/model input; callers must still avoid secrets in errors. */
 export function safeErrorMessage(error: unknown, maxLength = 300): string {
   if (isSolanaError(error, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR)) {
     return `RPC request failed with HTTP ${error.context.statusCode}`;

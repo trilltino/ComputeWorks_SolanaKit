@@ -1,7 +1,5 @@
-// Independent check that a server-reported x402 settlement is the payment this buyer
-// signed. It trusts the RPC node's answer and nothing the merchant said. It establishes
-// that a specific payment executed on-chain; it says nothing about whether the resource
-// was correct, or about any policy the payment was supposed to follow.
+// Independently binds an x402 settlement to the exact transaction the buyer signed.
+// It proves payment execution, not resource correctness or policy compliance.
 import { getBase58Decoder, isSignature, walkInstructions, type Address } from '@solana/kit';
 import {
   decodeRpcTransaction,

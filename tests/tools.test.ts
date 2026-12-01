@@ -196,7 +196,6 @@ test('token balances are truncated for the model, with the total reported', asyn
   );
 });
 
-/** A stand-in model that always asks for tools. */
 function greedyModel(callsPerResponse: number) {
   const requests: { tool_choice: unknown; messages: number }[] = [];
   const client: ChatClient = {

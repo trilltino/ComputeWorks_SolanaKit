@@ -1,6 +1,5 @@
-// Offline: Mode B action commitments and transaction inspection. The Nitro Mode B
-// message is upstream's SDK test vector (synthetic keys, no real hardware document);
-// every other message here is synthetic.
+// Offline Mode B commitment and transaction-inspection tests using upstream and local fixtures.
+// All keys, reports and messages are synthetic.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -40,7 +39,6 @@ const [PAYER, A, B, P] = [11, 12, 13, 14].map((n) => addressOf(filled(n))) as [
   Address,
 ];
 
-/** Encode a legacy message with Kit and decode it through the kit's validating decoder. */
 function legacy(
   header: [number, number, number],
   keys: Address[],
@@ -218,7 +216,6 @@ test('malformed and unsupported messages are refused explicitly', () => {
   );
 });
 
-/** AMD Mode B verifier instruction committing to `actionHash` and naming `consumer`, with a report of `reportLength` bytes. */
 function amdModeB(actionHash: Uint8Array, consumer: Address, reportLength: number): number[] {
   const data = new Uint8Array(80 + reportLength);
   data.set([209, 4, 10, 239, 3, 142, 223, 250]);

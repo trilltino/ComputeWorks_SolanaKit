@@ -1,7 +1,5 @@
-// Offline: pay.sh interoperability of the x402 buyer. Challenges come from
-// tests/fixtures/pay-sh-challenges.json (unpaid responses recorded from a pay.sh catalogue service
-// and from pay.sh's hosted debugger); RPC answers are stubs shaped like pay.sh's hosted Surfpool
-// sandbox. Nothing is signed or paid.
+// Offline pay.sh interoperability using recorded unpaid challenges and Surfpool-shaped RPC stubs.
+// Nothing is signed or paid.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -32,7 +30,6 @@ const GENESIS = {
   devnet: 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG',
 };
 
-/** Terms a participant would configure for this service; the merchant's 402 never supplies them. */
 const terms = (o: Partial<PaymentTerms> = {}): PaymentTerms => ({
   network: SOLANA_MAINNET,
   asset: MAINNET_USDC,

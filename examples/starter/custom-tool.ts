@@ -1,8 +1,5 @@
 // npm run starter
-// Offline starter: a deterministic fixture stands in for a model-proposed tool call.
-// It demonstrates the complete tool boundary without a model key, RPC, wallet or hardware.
-// The fixture is not model inference. Replace this tool's run function with your business logic,
-// then choose explicitly which tools your application registers.
+// Offline tool-boundary fixture; replace run() with business logic and register tools explicitly.
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { formatUnits, parseAmount, safeErrorMessage } from '../../solana/index.ts';

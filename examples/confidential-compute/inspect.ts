@@ -1,10 +1,5 @@
-// One read-only confidential-compute inspection CLI:
-//   npm run example:confidential-inspect -- signer <WORKLOAD_PUBLIC_KEY>
-//   npm run example:confidential-inspect -- transaction <SIGNATURE> [--confirmed]
-//   npm run example:confidential-inspect -- sidecar
-//
-// Decoding, an active record, trust against external expectations, transaction
-// success and a valid action commitment are separate facts. This command signs nothing.
+// Read-only signer, transaction and sidecar inspection for confidential compute.
+// Decoding, active status, trust and execution remain separate; this signs nothing.
 import {
   createSidecarClient,
   getSidecarStatus,

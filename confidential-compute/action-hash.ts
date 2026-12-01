@@ -1,10 +1,6 @@
 // V3 action commitments of Solana Confidential Compute ("effective privilege",
 // domain "solana-confidential-compute:action:v1\0"). Ported from
-// solana-foundation/confidential-compute (Apache-2.0) at
-// 53e4e42dd4557013af2fb5781d652bb434f77550: sdks/typescript/src/index.ts (hashAction,
-// computeCommitment) and crates/solana-confidential-compute-sdk/src/action.rs
-// (hash_compiled_action). Must stay byte-identical to upstream: the tests check upstream's
-// vectors. The older V1 and V2 digest formats are rejected upstream, so they are omitted.
+// Byte-compatible with upstream 53e4e42; older digest formats are intentionally omitted.
 import { createHash } from 'node:crypto';
 import { address, getAddressEncoder, type Address } from '@solana/kit';
 import { isSignerIndex, isWritableIndex, messageProblem, type CompiledMessage } from '../solana/message.ts';

@@ -1,8 +1,5 @@
 // npm run example:purchase -- --inspect <URL>  inspect terms; signs nothing
 // npm run example:purchase                     buy X402_RESOURCE_URL
-//
-// The recipient, asset, network and cap come from operator configuration, never from
-// the server or a model. A mainnet purchase additionally requires --mainnet.
 import { createRpc, getClusterIdentity, loadKeypairFile, safeErrorMessage } from '../../solana/index.ts';
 import {
   createSvmPaymentSigner,

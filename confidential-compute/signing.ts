@@ -1,20 +1,5 @@
-// Attested signing through the sidecar's POST /v1/sign. The sidecar is not a general signer: at
-// solana-foundation/confidential-compute 53e4e42dd4557013af2fb5781d652bb434f77550
-// (bins/solana-confidential-compute-sidecar/src/server.rs screen_transaction,
-// screen_consumer_identity; src/keys.rs sign_transaction) it signs only when
-//   - it runs live (not dry run) with a confirmed, unexpired on-chain session;
-//   - every instruction calls the verifier program (attestation discriminators only), the
-//     Compute Budget program (bounded limits, zero price) or its one configured consumer program,
-//     at least one calls the verifier, none calls the System Program, and no lookup table is used;
-//   - each consumer instruction immediately follows its own nonce-protected Mode B verifier
-//     instruction whose V3 action hash matches it, with evidence binding this workload key
-//     (AMD SEV-SNP or AWS Nitro only). Mode A registration alone authorises no consumer action;
-//   - the workload key is a required signer and not the fee payer.
-// There is no route that signs arbitrary bytes or application output.
-//
-// requestAttestedSignature checks what it can before sending and verifies what comes back: the
-// same message bytes, every other signature slot unchanged, and a valid Ed25519 signature by the
-// key you expect. It never submits, and never falls back to another signer.
+// Restricted transaction signing through the official sidecar at revision 53e4e42.
+// It verifies the returned message/signature, never submits and never falls back to another key.
 import {
   getBase58Decoder,
   getPublicKeyFromAddress,

@@ -1,15 +1,5 @@
-// x402 v2 seller primitive: an Express app with one payment-protected GET route,
-// using the official middleware (@x402/express 2.32.0). For each paid request the
-// middleware:
-//   1. asks the facilitator to verify the payment;
-//   2. runs your handler, buffering its response;
-//   3. if the handler answered >= 400, cancels settlement and sends that response;
-//   4. otherwise asks the facilitator to settle, and only then releases the response
-//      (with a PAYMENT-RESPONSE header). If settlement fails the response is discarded
-//      and the buyer gets 402.
-// So the response is withheld until settlement, but the handler has already run:
-// side effects inside it (writes, external calls) happen before settlement and are
-// not undone. Keep handlers side-effect free, or make their effects safe to repeat.
+// x402 v2 seller route using the official Express middleware and facilitator flow.
+// Handlers run before settlement; keep their effects absent or safe to repeat.
 import express, { type Express, type RequestHandler } from 'express';
 import { paymentMiddleware } from '@x402/express';
 import { HTTPFacilitatorClient, x402ResourceServer, type FacilitatorClient } from '@x402/core/server';

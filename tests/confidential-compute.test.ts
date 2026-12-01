@@ -1,6 +1,5 @@
-// Offline: Mode A signer records. Upstream vectors come from
-// tests/fixtures/upstream-wire-compat.json (upstream's synthetic SDK test data). Other
-// records here are synthetic bytes. None of this is a hardware attestation.
+// Offline Mode A signer-record tests using upstream vectors and synthetic bytes.
+// Fixtures validate wire compatibility; they are not hardware attestations.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,7 +21,6 @@ const fixture = JSON.parse(
 );
 const PID = addressOf(filled(6));
 
-/** The same bytes upstream's wire-compat test decodes. */
 function upstreamRecord(): Uint8Array {
   const a = Buffer.alloc(ACCOUNT_SIZE);
   Buffer.from([43, 255, 114, 40, 233, 28, 127, 238]).copy(a);
@@ -86,7 +84,6 @@ const SIGNER = addressOf(filled(7));
 const MEASUREMENT = '09'.repeat(48);
 const [, BUMP] = await signerRecordAddress(SIGNER);
 
-/** A synthetic V2 record. `m` fills the measurement with one byte; `measurement` sets it exactly. */
 function record(
   o: {
     signer?: Uint8Array;

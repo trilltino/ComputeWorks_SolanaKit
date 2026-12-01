@@ -1,6 +1,5 @@
-// Offline: the x402 buyer against the real Express middleware on localhost, with a
-// fake facilitator. The happy path signs with the real @x402/svm ExactSvmScheme against
-// a local JSON-RPC stub. No payment is made and nothing leaves the machine.
+// Offline x402 buyer tests using real middleware/scheme with local facilitator and RPC stubs.
+// No payment is made and nothing leaves the machine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
@@ -111,7 +110,6 @@ async function withServer(
   }
 }
 
-/** The real SDK signer, with mint and blockhash served by a local RPC stub. */
 async function withSdkSigner(run: (create: PaymentSigner) => Promise<void>, maxAmount = '1000') {
   const rpc = await rpcServer({
     getAccountInfo: () => ({
@@ -137,7 +135,6 @@ async function withSdkSigner(run: (create: PaymentSigner) => Promise<void>, maxA
   }
 }
 
-/** A creator returning a hand-built transaction (optionally deviating from the terms) with honest metadata. */
 function craftedCreator(deviation: Partial<Parameters<typeof paymentTx>[0]> = {}) {
   const seen: PaymentRequired[] = [];
   const create: PaymentSigner = async (required) => {

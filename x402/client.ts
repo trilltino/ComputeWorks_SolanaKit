@@ -1,12 +1,5 @@
-// x402 v2 buyer primitive on the official SDK (@x402/core, @x402/svm, @x402/extensions).
-// purchase() makes one unpaid GET, validates the 402 terms against developer-configured
-// PaymentTerms, has exactly one validated option signed, checks that the signed
-// transaction is that payment, sends it once and reports what is known. It never
-// retries once a payment payload has been sent. Concepts recovered from the author's
-// CoralOS x402 client (MIT).
-//
-// URL checks are hygiene, not SSRF protection: which hosts an agent may reach is the
-// application's decision.
+// Safe x402 v2 buyer flow on the official SDK, adapted from CoralOS (MIT).
+// Terms are operator-configured; paid requests are sent once and never retried blindly.
 import { x402Client } from '@x402/core/client';
 import {
   decodePaymentRequiredHeader,
@@ -68,11 +61,8 @@ const MAX_HEADER_BYTES = 16_384;
 const MAX_BODY_BYTES = 1_048_576;
 const PAYMENT_HEADER = /^(payment-|x-payment)/i;
 
-/**
- * x402 extensions a buyer may meet. `payment-identifier` is answered with an idempotency
- * id. The informational ones concern discovery, receipts, attribution or sign-in; ignoring
- * them never changes what is signed. Any other declared extension is refused before signing.
- */
+// Informational extensions do not affect signing; unknown extensions are refused.
+// payment-identifier receives an idempotency id.
 const INFORMATIONAL_EXTENSIONS: ReadonlySet<string> = new Set([
   'bazaar',
   'builder-code',
@@ -80,19 +70,13 @@ const INFORMATIONAL_EXTENSIONS: ReadonlySet<string> = new Set([
   'sign-in-with-x',
 ]);
 
-/** Produces a signed payment for the single option in `required.accepts`. */
 export type PaymentSigner = (required: PaymentRequired) => Promise<PaymentPayload>;
 
 interface PaymentSent {
-  /**
-   * The PAYMENT-SIGNATURE header was sent to the resource server. That alone does not
-   * mean a transaction was broadcast: only the facilitator does that.
-   */
+  /** Sending the header does not prove the facilitator broadcast the transaction. */
   paymentPayloadSent: true;
   terms: Readonly<PaymentRequirements>;
-  /** Base64 wire transaction the buyer signed. Pass it to verifySettlement. */
   signedTransaction: string;
-  /** The payment-identifier sent, when the server declared that extension. */
   paymentId?: string;
 }
 
@@ -138,7 +122,6 @@ export interface PurchaseOptions extends CallOptions {
   headers?: Readonly<Record<string, string>>;
 }
 
-/** One offer from a 402, and whether configured terms would accept it. */
 export interface OfferEvaluation {
   index: number;
   scheme: string;
@@ -174,11 +157,7 @@ export interface InspectOptions extends PurchaseOptions {
   payer?: string;
 }
 
-/**
- * One unpaid GET: classify the payment challenge and evaluate each offer against your terms,
- * as purchase() would, without signing anything. The merchant's recipient and price are
- * reported, never adopted: terms always come from your own configuration.
- */
+/** Inspect one unpaid challenge against local terms without signing. */
 export async function inspectPaymentChallenge(
   resource: string | URL,
   options: InspectOptions = {},
@@ -234,10 +213,7 @@ export async function inspectPaymentChallenge(
   };
 }
 
-/**
- * Choose one acceptable option (the cheapest; the first on a tie). The result is a frozen copy.
- * With a null payer the fee-payer check is skipped (inspection only).
- */
+/** Choose the cheapest acceptable option and return a frozen copy. */
 export function selectPaymentOption(
   required: PaymentRequired,
   terms: ValidatedPaymentTerms,
@@ -254,11 +230,7 @@ export function selectPaymentOption(
   return { selected: deepFreeze(structuredClone(best)) };
 }
 
-/**
- * Signs with the official exact SVM scheme. The SDK's own spend controls are set to
- * the same cap. The SDK fetches the mint and a blockhash from `rpcUrl`, or from the
- * network's public RPC; check that cluster matches `terms.network` (getClusterIdentity).
- */
+/** Create an exact SVM signer with matching SDK spend controls. */
 export function createSvmPaymentSigner(
   signer: TransactionSigner,
   terms: ValidatedPaymentTerms,
@@ -278,11 +250,7 @@ export function createSvmPaymentSigner(
   return (required) => client.createPaymentPayload(required);
 }
 
-/**
- * Buy one GET resource. Each of the (at most two) requests has its own deadline from
- * `options`. Request bodies and other methods are not supported, because the paid
- * request must repeat the unpaid one exactly.
- */
+/** Buy one GET resource; the paid request repeats the unpaid request exactly. */
 export async function purchase(
   resource: string | URL,
   termsInput: PaymentTerms,
@@ -475,7 +443,6 @@ function answerExtensions(
   return paymentId ? { answers, paymentId } : { answers };
 }
 
-/** Why the declared extensions would be refused before signing, or null. */
 function extensionProblem(declared: Record<string, unknown> | undefined): string | null {
   for (const [name, declaration] of Object.entries(declared ?? {})) {
     if (INFORMATIONAL_EXTENSIONS.has(name)) continue;
@@ -522,7 +489,6 @@ function readChallenge(response: Response, url: URL): { required: PaymentRequire
   return { required };
 }
 
-/** Host, path and query must match. The scheme may differ behind a TLS-terminating proxy. */
 function sameResource(declared: string, requested: URL): boolean {
   try {
     const declaredUrl = new URL(declared);
@@ -596,7 +562,6 @@ function readSettlement(response: Response): { settlement?: SettleResponse; erro
   };
 }
 
-/** The server's stated reason in a fresh 402 (the facilitator's invalidReason, for example). */
 function refusalReason(response: Response): string {
   const header = response.headers.get('PAYMENT-REQUIRED') ?? '';
   if (header.length > MAX_HEADER_BYTES) return 'payment refused';
@@ -624,13 +589,11 @@ async function discard(response: Response): Promise<void> {
   }
 }
 
-/** True if `value` has no objects nested deeper than `depth`. Bounded recursion. */
 function withinDepth(value: unknown, depth: number): boolean {
   if (typeof value !== 'object' || value === null) return true;
   return depth > 0 && Object.values(value).every((child) => withinDepth(child, depth - 1));
 }
 
-// deepFreeze and canonical recurse only as deep as withinDepth allowed.
 function deepFreeze<T>(value: T): T {
   if (typeof value === 'object' && value !== null) {
     for (const child of Object.values(value)) deepFreeze(child);
@@ -639,7 +602,6 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-/** Structural equality of JSON values, ignoring key order. */
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }

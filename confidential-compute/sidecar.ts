@@ -1,19 +1,5 @@
-// Client for the Solana Confidential Compute sidecar: the daemon that runs beside the workload,
-// keeps an Ed25519 key in memory and serves a loopback HTTP API. Routes and wire contracts follow
-// solana-foundation/confidential-compute (Apache-2.0) at 53e4e42dd4557013af2fb5781d652bb434f77550:
-// bins/solana-confidential-compute-sidecar/src/server.rs (create_router, StatusResponse,
-// validate_loopback_addr, MAX_SIGN_BODY), src/config.rs (EnclaveMode) and README.md.
-//
-// A sidecar's status is its own claim. verifySidecarIdentity reports three separate results and
-// requires all of them:
-//   SIDECAR REPORTS ACTIVE   live mode, a session it confirmed on-chain, not expired
-//   BACKEND MATCHES          its configured enclave mode is the platform you expect
-//   ON-CHAIN RECORD TRUSTED  the key it reports has an active V2 record matching a platform,
-//                            measurement and verifier you configured (accounts.ts)
-// None shows that the key is still inside the enclave, that this URL reaches the sidecar you
-// think it does, or that any action is authorised.
-//
-// Take the sidecar URL from your own configuration, never from a model or a request.
+// Loopback client for the official confidential-compute sidecar at revision 53e4e42.
+// Status is only a claim; trust also requires a matching backend and on-chain signer record.
 import type { Address } from '@solana/kit';
 import {
   deadlineSignal,
@@ -41,10 +27,7 @@ const MAX_STATUS_RESPONSE_BYTES = 8_192;
 export type EnclaveMode =
   'amd_sev_snp' | 'aws_nitro' | 'gcp_confidential_space' | 'nvidia_gpu' | 'intel_tdx' | 'mock';
 
-/**
- * server.rs status_handler: `unattested` (no enrollment yet), `simulated` (dry run: signing is
- * disabled), `active` (confirmed, unexpired), `expired`, `unknown` (confirmed state unreadable).
- */
+// Sidecar session states from server.rs; simulated mode cannot sign.
 export type SidecarAttestationStatus = 'unattested' | 'simulated' | 'active' | 'expired' | 'unknown';
 
 export type SidecarRoute = '/v1/status' | '/v1/sign' | '/v1/attest' | '/v1/renew';
@@ -58,10 +41,7 @@ const ENCLAVE_PLATFORMS: Readonly<Record<EnclaveMode, string>> = Object.freeze({
   intel_tdx: 'intel-tdx',
   mock: 'mock',
 });
-/**
- * Backends whose Mode B evidence binds the workload key, so the sidecar may sign a consumer
- * instruction (server.rs screen_consumer_identity). Others sign verifier-only transactions.
- */
+// Only AMD and Nitro Mode B evidence binds the workload key for consumer signing.
 const CONSUMER_SIGNING_MODES: ReadonlySet<EnclaveMode> = new Set(['amd_sev_snp', 'aws_nitro']);
 const ATTESTATION_STATUSES: ReadonlySet<string> = new Set([
   'unattested',
@@ -104,7 +84,6 @@ export interface SidecarIdentity {
   failures: string[];
 }
 
-/** A non-2xx answer. `reason` is the sidecar's `error` text, shortened, with URLs and secrets removed. */
 export class SidecarHttpError extends Error {
   override name = 'SidecarHttpError';
   readonly status: number;
@@ -124,7 +103,6 @@ export function createSidecarClient(config: { url?: string; fetch?: typeof fetch
   });
 }
 
-/** GET /v1/status: the sidecar's public key, backend and session state. */
 export async function getSidecarStatus(
   client: SidecarClient,
   options: CallOptions = {},
@@ -140,7 +118,6 @@ export async function getSidecarStatus(
   return parseSidecarStatus(response.body);
 }
 
-/** Validate a /v1/status body. Throws on any missing, mistyped or contradictory field. */
 export function parseSidecarStatus(body: unknown): SidecarStatus {
   if (!isRecord(body)) throw new TypeError('sidecar status is not a JSON object');
   const { enclave_mode: enclaveMode, attestation_status: attestationStatus } = body;
@@ -166,10 +143,7 @@ export function parseSidecarStatus(body: unknown): SidecarStatus {
   return status;
 }
 
-/**
- * Cross-check a status against the chain and your expectations: the record of the key the
- * sidecar reports is read in one finalized snapshot from the verifier you trust.
- */
+/** Cross-check sidecar status against a finalized signer record and local expectations. */
 export async function verifySidecarIdentity(
   rpc: SolanaRpc,
   status: SidecarStatus,
@@ -203,11 +177,7 @@ export async function verifySidecarIdentity(
   };
 }
 
-/**
- * One JSON request to a sidecar route: no redirects, no ambient credentials, a bounded body
- * each way and the caller's deadline. Deadlines and cancellation throw their AbortError; other
- * network failures (refused connection, redirect) throw with the underlying reason.
- */
+/** Bounded JSON request with no redirects or ambient credentials. */
 export async function sidecarRequest(
   client: SidecarClient,
   method: 'GET' | 'POST',
@@ -249,7 +219,6 @@ export async function sidecarRequest(
   return { status: response.status, headers: response.headers, body };
 }
 
-/** The `error` field of a sidecar answer, made safe to print. */
 export function errorReason(body: unknown): string {
   if (isRecord(body) && typeof body.error === 'string') return safeErrorMessage(body.error, 200);
   if (typeof body === 'string' && body.trim()) return safeErrorMessage(body.trim(), 200);
@@ -280,7 +249,6 @@ function isAttestationStatus(value: unknown): value is SidecarAttestationStatus 
   return typeof value === 'string' && ATTESTATION_STATUSES.has(value);
 }
 
-/** The sidecar's own `is_valid` (onchain.rs) over the values it reported. */
 function activeDeadlinesHold(status: SidecarStatus): boolean {
   const { currentSlot, currentUnixTimestamp, expiresSlot, expiresUnixTimestamp } = status;
   return (
@@ -294,7 +262,6 @@ function activeDeadlinesHold(status: SidecarStatus): boolean {
   );
 }
 
-/** A JSON integer the sidecar serialised from a Rust u64 or i64; null when absent. */
 function optionalInteger(value: unknown, field: string, signed: boolean): bigint | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || (!signed && value < 0)) {

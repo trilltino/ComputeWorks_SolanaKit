@@ -1,6 +1,5 @@
-// Public Solana Confidential Compute primitives: record and transaction inspection, Mode B action
-// commitments, slot-hash nonces, and a client for the official sidecar. Nothing here creates or
-// simulates attestation evidence. Operator routes are a separate entry point: enrollment.ts.
+// Public confidential-compute inspection, commitment, nonce and sidecar primitives.
+// Nothing here creates evidence; operator routes remain isolated in enrollment.ts.
 export {
   decodeAttestedSigner,
   inspectSignerRecord,

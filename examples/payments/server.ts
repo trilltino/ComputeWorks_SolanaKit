@@ -1,6 +1,5 @@
 // npm run example:payment-server
-// A loopback-only paid API. GET /market-data costs X402_PRICE base units of devnet
-// USDC. The response is synthetic and the handler has no side effects.
+// Loopback paid API with a synthetic, side-effect-free response and real x402 middleware.
 import { randomUUID } from 'node:crypto';
 import { safeErrorMessage } from '../../solana/index.ts';
 import {

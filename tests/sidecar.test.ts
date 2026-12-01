@@ -1,6 +1,5 @@
-// Offline: the confidential compute sidecar client, attested signing and operator routes. The
-// sidecar here is a stub that follows upstream's wire contract (server.rs at 53e4e42); its keys are
-// generated in the test. Nothing here is hardware attestation or a real sidecar.
+// Offline sidecar, signing and operator-route tests against revision 53e4e42 wire contracts.
+// Test keys and stubs are not hardware attestation or a real sidecar.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -64,7 +63,6 @@ const WORKLOAD = await getAddressFromPublicKey(workloadKeys.publicKey);
 const otherKeys = await generateKeyPair();
 const FEE_PAYER = addressOf(filled(21));
 
-/** A /v1/status body with upstream's field names (server.rs StatusResponse). */
 function statusBody(overrides: Record<string, unknown> = {}) {
   return {
     enclave_mode: 'amd_sev_snp',
@@ -177,7 +175,6 @@ test('status: redirects, oversized bodies, deadlines and caller cancellation ove
   }
 });
 
-/** Finalized record and Clock snapshot for `signer`, as getMultipleAccounts returns them. */
 async function chainWithRecord(
   record: Partial<Parameters<typeof attestedSignerRecord>[0]> & { present?: boolean },
 ) {
@@ -247,7 +244,6 @@ test('identity: the sidecar claim, its backend and the on-chain record are separ
   assert.deepEqual([gcp.verified, gcp.consumerSigningSupported], [true, false]);
 });
 
-/** An unsigned transaction calling the verifier with the workload key as a co-signer. */
 async function unsignedTransaction(
   o: { version?: 'legacy' | 0 | 1; coSigner?: boolean; feePayer?: Address } = {},
 ) {
@@ -295,7 +291,6 @@ async function unsignedTransaction(
 
 type Tamper = 'none' | 'message' | 'wrong-key' | 'drop-cosigner' | 'misreport';
 
-/** A /v1/sign stub that signs as upstream keys.rs does, or tampers as instructed. */
 function signingSidecar(tamper: Tamper, calls: FetchCall[] = []) {
   return stubFetch(async (call) => {
     const { transaction } = JSON.parse(call.body ?? '{}') as { transaction: string };
@@ -318,7 +313,6 @@ function signingSidecar(tamper: Tamper, calls: FetchCall[] = []) {
   }, calls);
 }
 
-/** Wire format: compact-u16 signature count (one byte below 128), 64-byte slots, message. */
 function wireBytes(slots: (Uint8Array | null)[], messageBytes: Uint8Array): Uint8Array {
   return Buffer.concat([
     Uint8Array.of(slots.length),

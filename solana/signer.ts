@@ -1,10 +1,5 @@
-// Wallet primitives, each a separate step: load a key, build a transaction, sign
-// it, submit it, confirm it. Plus ordinary Ed25519 message signing. Adapted from the
-// author's CoralOS agent-runtime signer (MIT); rewritten for Solana Kit.
-//
-// Functions take Kit's signer interfaces rather than key pairs, so wallet adapters
-// and remote signers work without exposing private keys. An ordinary signature
-// proves who signed some bytes, nothing about where the key lives.
+// Separate build, sign, submit and confirm primitives, adapted from CoralOS (MIT).
+// Kit signer interfaces support wallets and remote signers without exposing private keys.
 import { readFileSync, statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -137,10 +132,8 @@ export async function signTransaction(message: SignableBlockhashMessage): Promis
 }
 
 /**
- * Submission only: sends exactly once and returns the signature. Makes two RPC calls:
- * getGenesisHash, to refuse mainnet unless `allowMainnet`, then sendTransaction.
- * A returned signature means the node accepted the transaction, not that it executed:
- * call confirmTransaction. Do not resubmit a transaction whose outcome is unknown.
+ * Submit exactly once after checking the cluster. Acceptance is not execution;
+ * confirm separately and never blindly resubmit an unknown outcome.
  */
 export async function submitTransaction(
   rpc: SolanaRpc,
@@ -171,10 +164,7 @@ export type Confirmation =
   /** The deadline passed first. The transaction may still execute; check again before rebuilding. */
   | { status: 'unknown'; reason: string };
 
-/**
- * Poll until the transaction reaches `commitment`, fails, or its own blockhash
- * lifetime expires. Uses the lifetime the transaction was signed with, never a new blockhash.
- */
+/** Confirm, fail or expire against the transaction's original blockhash lifetime. */
 export async function confirmTransaction(
   rpc: SolanaRpc,
   signed: Pick<SignedTransaction, 'signature' | 'lastValidBlockHeight'>,

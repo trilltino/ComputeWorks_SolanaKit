@@ -48,7 +48,6 @@ export const b64 = (bytes: Uint8Array): [string, 'base64'] => [
 ];
 export const SYSVAR = 'Sysvar1111111111111111111111111111111111111';
 
-/** Clock sysvar bytes for a given slot and unix time. */
 export function clockBytes(slot: bigint, unix: bigint): Uint8Array {
   const d = new Uint8Array(40);
   const v = new DataView(d.buffer);
@@ -66,7 +65,6 @@ export const account = (owner: string, data: Uint8Array) => ({
   space: BigInt(data.length),
 });
 
-/** Resolves after `ms`, or rejects when `signal` aborts. */
 export const delay = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {
@@ -96,7 +94,6 @@ export interface FetchCall {
   signal: AbortSignal | undefined;
 }
 
-/** An injected fetch that records each request and answers from `handler`; it opens no socket. */
 export function stubFetch(
   handler: (call: FetchCall) => Response | Promise<Response>,
   calls: FetchCall[] = [],
@@ -120,7 +117,6 @@ export function stubFetch(
 export const jsonResponse = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
-/** A packed 154-byte V2 attested-signer record (confidential-compute/accounts.ts layout). */
 export function attestedSignerRecord(o: {
   signer: Address;
   bump: number;
@@ -143,7 +139,6 @@ export function attestedSignerRecord(o: {
   return data;
 }
 
-/** An HTTP failure a test injects instead of a JSON-RPC answer. */
 export interface HttpFailure {
   status: number;
   headers?: Record<string, string>;
@@ -192,7 +187,6 @@ export async function rpcServer(
   };
 }
 
-/** SPL Token mint account bytes (82): no authorities, given decimals, initialised. */
 export function mintBytes(decimals: number): Uint8Array {
   const d = new Uint8Array(82);
   d[44] = decimals;
@@ -209,7 +203,6 @@ export interface PaymentTx {
   signature: string;
 }
 
-/** An x402 exact payment transaction built the way @x402/svm builds one, with optional deviations. */
 export async function paymentTx(o: {
   payer: KeyPairSigner;
   feePayer: KeyPairSigner;

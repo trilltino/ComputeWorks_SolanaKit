@@ -1,9 +1,5 @@
-// Slot-hash nonces for confidential compute evidence. A Mode A report binds the workload key and
-// a recent SlotHashes entry; a Mode B report binds SHA-256(slotHash || actionHash || consumer)
-// (action-hash.ts computeCommitment). The verifier accepts an entry no older than 150 slots
-// (SCC-VERIFY-001; bins/solana-confidential-compute-sidecar/README.md §4 at
-// solana-foundation/confidential-compute 53e4e42dd4557013af2fb5781d652bb434f77550), so a report
-// must be produced and its transaction land within about a minute of reading the nonce.
+// Recent SlotHashes entries used as confidential-compute nonces at revision 53e4e42.
+// Evidence must land within the verifier's 150-slot freshness window.
 import { getBase58Encoder } from '@solana/kit';
 import { getSysvarSlotHashesDecoder, SYSVAR_SLOT_HASHES_ADDRESS } from '@solana/sysvars';
 import { decodeAccountData, deadlineSignal, type ReadOptions, type SolanaRpc } from '../solana/rpc.ts';

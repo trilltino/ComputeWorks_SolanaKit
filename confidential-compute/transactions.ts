@@ -1,17 +1,5 @@
-// Public transaction inspection for Solana Confidential Compute. Instruction
-// discriminators and Mode B field offsets follow solana-foundation/confidential-compute
-// (Apache-2.0) at 53e4e42dd4557013af2fb5781d652bb434f77550
-// (programs/solana-confidential-compute-verifier/src/payload.rs and processor.rs;
-// bins/solana-confidential-compute-sidecar/src/server.rs, mode_b_action_hash).
-//
-// Each result is a separate fact; none implies another:
-//   instructionWellFormed   the verifier instruction has the fields this decoder expects
-//   actionHashMatches       its committed action hash equals the next instruction's V3 hash
-//   consumerProgramMatches  (AMD Mode B) the program named inside it is the next instruction's
-//   succeeded               the transaction executed, so the program at that address accepted
-//                           the instruction at the reported commitment
-// This module does not re-verify hardware evidence, decide whether the verifier program
-// is the one you trust, or show that any off-chain action was authorised.
+// Confidential-compute transaction inspection using upstream 53e4e42 wire layouts.
+// Structure, commitment matching and execution are separate facts, not proof of authorisation.
 import { getAddressDecoder, getBase58Decoder, isSignature, type Address } from '@solana/kit';
 import { decodeRpcTransaction, type CompiledMessage } from '../solana/message.ts';
 import {

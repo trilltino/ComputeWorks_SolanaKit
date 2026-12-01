@@ -1,12 +1,5 @@
 // Checks that a Solana transaction message is exactly one x402 "exact" payment: a
-// single TransferChecked of `amount` of `asset` from the payer's associated token account
-// to the recipient's, alongside only compute-budget and memo instructions.
-//
-// That is what the official @x402/svm 2.32.0 exact client builds. The exact SVM spec
-// (x402-foundation/x402 specs/schemes/exact/scheme_exact_svm.md) also allows payments made
-// through another program by CPI (smart wallets) and multi-payee splits. Signing such a
-// transaction safely needs knowledge of that program, so this kit refuses them: a
-// transfer through any other program, or any second transfer, is reported as a problem.
+// single TransferChecked; CPI, smart-wallet, split and additional transfers are refused.
 import { address, getAddressEncoder, getProgramDerivedAddress, type Address } from '@solana/kit';
 import { TOKEN_PROGRAMS } from '../solana/balances.ts';
 import { isSignerIndex, type CompiledInstruction, type CompiledMessage } from '../solana/message.ts';

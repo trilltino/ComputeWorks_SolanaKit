@@ -1,17 +1,5 @@
-// Mode A attested-signer records of the Solana Confidential Compute verifier.
-// Layout, seeds and validity rules follow solana-foundation/confidential-compute
-// (Apache-2.0) at 53e4e42dd4557013af2fb5781d652bb434f77550: sdks/typescript/src/index.ts,
-// crates/solana-confidential-compute-cpi/src/lib.rs (assert_attestation_signer) and the
-// verifier's measurement construction in programs/solana-confidential-compute-verifier.
-// Upstream's TypeScript SDK is not on npm, so this is a small version-specific decoder.
-//
-// Three separate results:
-//   RECORD INSPECTED                  the record exists and is structurally sound
-//   ACTIVE RECORD                     ...and is neither revoked nor expired
-//   TRUSTED ACTIVE IDENTITY VERIFIED  ...and matches a platform, measurement and verifier
-//                                     program the caller configured independently
-// None re-verifies hardware evidence (the program did that at registration), proves the
-// key is still held inside the enclave, or shows that the key performed any action.
+// Mode A signer-record decoding and trust checks for confidential-compute revision 53e4e42.
+// Inspection, active status and trust are separate; none proves current key confinement.
 import {
   address,
   getAddressDecoder,
@@ -46,11 +34,7 @@ export const PLATFORMS: Readonly<Record<number, string>> = Object.freeze({
   255: 'mock',
 });
 
-/**
- * Platforms this kit treats as trusted, matching what upstream consumers accept
- * (assert_attestation_signer: 1, 2, 3, 5). NVIDIA (4) has no authenticated evidence
- * path upstream and mock (255) is not hardware; both are inspect-only.
- */
+// Upstream consumers trust 1, 2, 3 and 5; NVIDIA lacks authenticated evidence and mock is not hardware.
 export const TRUSTED_PLATFORMS: Readonly<Record<string, number>> = Object.freeze({
   'amd-sev-snp': 1,
   'aws-nitro': 2,
@@ -58,10 +42,7 @@ export const TRUSTED_PLATFORMS: Readonly<Record<string, number>> = Object.freeze
   'intel-tdx': 5,
 });
 
-/**
- * Platforms whose 48-byte measurement is a 32-byte digest followed by 16 zero bytes:
- * the container image digest for Confidential Space, and td_platform_digest for TDX.
- */
+// GCP and TDX store a 32-byte digest followed by 16 zero bytes.
 const DIGEST_MEASUREMENT_PLATFORMS: ReadonlySet<number> = new Set([3, 5]);
 
 export interface AttestedSigner {
@@ -86,12 +67,10 @@ export interface Check {
   detail: string;
 }
 
-/** Raw accounts from one getMultipleAccounts call: the only input any result is computed from. */
 export interface SignerSnapshot {
   signer: Address;
   verifierProgramId: Address;
   contextSlot: bigint;
-  /** The account at the derived record address, or null if there is none. */
   record: AccountSnapshot | null;
   clock: AccountSnapshot | null;
 }
@@ -252,12 +231,8 @@ export async function inspectSignerRecord(
 }
 
 /**
- * TRUSTED ACTIVE IDENTITY VERIFIED only if `failures` is empty. The result is recomputed
- * from `inspection.snapshot`; the other, derived fields of `inspection` are ignored.
- *
- * Not covered: governance state outside the record. Clearing a backend policy or
- * revoking a VCEK or JWKS key stops new registrations but leaves existing records
- * valid until expiry; upstream consumers do not check it either.
+ * Recomputes trust from the snapshot, ignoring derived fields. External backend-policy,
+ * VCEK and JWKS revocation state is not covered; existing records remain valid until expiry.
  */
 export async function verifyTrustedSigner(
   inspection: Pick<SignerInspection, 'snapshot'>,
@@ -317,7 +292,6 @@ export async function verifyTrustedSigner(
   return { verified: failures.length === 0, failures };
 }
 
-/** The 48-byte measurement, lower-case hex, that a trusted record must hold; null if malformed. */
 function expectedMeasurement(platform: number, input: unknown): string | null {
   if (typeof input !== 'string') return null;
   const value = input.toLowerCase();

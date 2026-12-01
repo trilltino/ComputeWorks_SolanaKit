@@ -1,9 +1,5 @@
-// A small typed registry for model tool calling. One zod schema per tool is the single
-// source of truth for runtime validation, the TypeScript input type and the JSON Schema
-// the model sees. The model only proposes calls; runTool validates and runs them.
-//
-// The limits manage resources. A registry is not a sandbox or a permission system:
-// which tools exist, and who may use them, is the application's decision.
+// Typed model-tool registry with one Zod schema for runtime, TypeScript and JSON Schema.
+// Models only propose calls; the application owns authorisation and isolation.
 import { z } from 'zod';
 import { deadlineSignal, safeErrorMessage } from '../solana/rpc.ts';
 
@@ -14,11 +10,7 @@ const DEFAULT_LIMITS: Readonly<ToolLimits> = Object.freeze({
   timeoutMs: 15_000,
 });
 
-/**
- * A tool over an application context (an RPC client, an API key, nothing at all). `run`
- * receives the context plus `signal`, which aborts at the call's deadline. Cancellation
- * is cooperative: pass `signal` on to every I/O call.
- */
+/** A typed tool over application context; run must pass the cooperative abort signal to I/O. */
 export interface Tool<Context = unknown, Schema extends z.ZodType = z.ZodType> {
   name: string;
   description: string;
@@ -74,12 +66,8 @@ export function createRegistry<Context>(tools: readonly Tool<Context>[]): ToolRe
 }
 
 /**
- * Validate and run one model-proposed call. Never throws: unknown tools, bad JSON,
- * invalid arguments, schema failures, oversized inputs or outputs, timeouts and tool
- * errors all come back as `{ ok: false }` with a redacted message.
- *
- * At the deadline runTool returns a timeout error and aborts `signal`. It cannot stop
- * JavaScript that ignores the signal: such a tool keeps running and its result is discarded.
+ * Validate and run one model-proposed call, returning redacted errors instead of throwing.
+ * Timeouts abort the signal but cannot stop a tool that ignores it.
  */
 export async function runTool<Context>(
   registry: ToolRegistry<Context>,

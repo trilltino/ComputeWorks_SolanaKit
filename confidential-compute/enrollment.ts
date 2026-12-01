@@ -1,15 +1,5 @@
-// Operator-only sidecar routes: POST /v1/attest (enrol the current key) and POST /v1/renew (enrol
-// a new key, then replace and zeroize the old one). Both submit verifier transactions that cost
-// fees. Contracts follow solana-foundation/confidential-compute (Apache-2.0) at
-// 53e4e42dd4557013af2fb5781d652bb434f77550: bins/solana-confidential-compute-sidecar/src/control.rs
-// (bearer token, 401/403/429 + Retry-After, shared cooldown of at least 60 s) and server.rs
-// (attest_handler, renew_handler).
-//
-// Keep this module, its token file and its results out of application and model code: a
-// process that holds the token can rotate the workload key. The token is read from a file once
-// and kept in a closure; it is never returned, logged or put in an error. Nothing here retries:
-// a failure or a lost response may follow a landed transaction, so check the signer record on
-// chain before trying again.
+// Operator-only attestation and key-renewal routes for the official sidecar at revision 53e4e42.
+// Keep the token outside app/model code and never retry blindly: a transaction may have landed.
 import { readFileSync, statSync } from 'node:fs';
 import type { Address } from '@solana/kit';
 import { isRecord, parseAddress, safeErrorMessage, type CallOptions } from '../solana/rpc.ts';

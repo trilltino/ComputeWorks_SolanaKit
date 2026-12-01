@@ -1,8 +1,5 @@
-// Mainnet market prices from Jupiter Price API V3. Adapted from the author's CoralOS
-// solana-agent-tools prices (MIT). Jupiter prices tokens from recent swaps; it gives
-// no publish time or confidence, and its price is a JSON float: display it, never
-// settle with it. Keyless requests are rate-limited (0.5 per second at the time of
-// writing); pass an API key for more.
+// Mainnet display prices from Jupiter Price API V3, adapted from CoralOS (MIT).
+// Responses are floats without publish time or confidence; never use them for settlement.
 import { deadlineSignal, isRecord, parseAddress, readLimitedText, type CallOptions } from './rpc.ts';
 
 export const JUPITER_PRICE_URL = 'https://api.jup.ag/price/v3';

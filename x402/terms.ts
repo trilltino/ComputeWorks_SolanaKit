@@ -1,7 +1,5 @@
-// Payment terms shared by the x402 buyer and seller: supported networks, assets, amounts
-// and recipients. No signing or HTTP code, so either side can import it alone.
-// `expectedRecipient` (buyer) and `recipient` (seller) are this kit's names for the x402
-// wire field `payTo`; the conversion happens where requirements are read or written.
+// Shared x402 networks, assets, exact amounts and independently configured recipients.
+// Buyer and seller recipient names map to the wire field payTo at HTTP boundaries.
 import { address, type Address } from '@solana/kit';
 import { parseAddress, parseAmount, SOLANA_NETWORKS } from '../solana/rpc.ts';
 
