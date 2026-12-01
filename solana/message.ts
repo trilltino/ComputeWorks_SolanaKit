@@ -1,12 +1,9 @@
 // A uniform, validated view of compiled Solana transaction messages (legacy, v0 and
 // v1), decoded with Kit. Used to inspect transactions without trusting them.
 import {
-  decodeTransactionFromRpcResponse,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   type Address,
-  type Base64EncodedDataResponse,
-  type CompiledTransactionMessage,
   type SignatureBytes,
 } from '@solana/kit';
 
@@ -38,45 +35,41 @@ export interface DecodedTransaction {
   message: CompiledMessage;
 }
 
-/** A transaction read from RPC: the wire transaction plus what its execution loaded. */
-interface DecodedRpcTransaction extends DecodedTransaction {
-  /** Kit's form, for walkInstructions() from @solana/kit. */
-  compiledMessage: CompiledTransactionMessage;
-  /** Lookup-table addresses recorded in the transaction's own metadata, not fetched again. */
-  loadedAddresses: { writable: readonly Address[]; readonly: readonly Address[] };
-}
-
+/** Decode a compiled message and reject structurally impossible ones. */
 export function decodeMessage(messageBytes: Uint8Array): CompiledMessage {
-  return normaliseMessage(getCompiledTransactionMessageDecoder().decode(messageBytes));
+  const compiled = getCompiledTransactionMessageDecoder().decode(messageBytes);
+  const instructions: CompiledInstruction[] =
+    compiled.version === 1
+      ? compiled.instructionHeaders.map((header, i) => ({
+          programIndex: header.programAccountIndex,
+          accountIndices: [...(compiled.instructionPayloads[i]?.instructionAccountIndices ?? [])],
+          data: Uint8Array.from(compiled.instructionPayloads[i]?.instructionData ?? []),
+        }))
+      : compiled.instructions.map((instruction) => ({
+          programIndex: instruction.programAddressIndex,
+          accountIndices: [...(instruction.accountIndices ?? [])],
+          data: Uint8Array.from(instruction.data ?? []),
+        }));
+  const lookups = compiled.version === 0 ? (compiled.addressTableLookups ?? []) : [];
+  const message: CompiledMessage = {
+    version: compiled.version,
+    header: compiled.header,
+    staticAccounts: compiled.staticAccounts,
+    lookupAccountCount: lookups.reduce(
+      (count, table) => count + table.writableIndexes.length + table.readonlyIndexes.length,
+      0,
+    ),
+    instructions,
+  };
+  const problem = messageProblem(message);
+  if (problem) throw new Error(`malformed message: ${problem}`);
+  return message;
 }
 
 export function decodeWireTransaction(wire: Uint8Array): DecodedTransaction {
   const transaction = getTransactionDecoder().decode(wire);
   const messageBytes = Uint8Array.from(transaction.messageBytes);
   return { messageBytes, signatures: transaction.signatures, message: decodeMessage(messageBytes) };
-}
-
-/** The parts of a getTransaction response (`encoding: 'base64'`) that decoding needs. */
-export interface Base64TransactionResponse {
-  transaction: Base64EncodedDataResponse;
-  meta?: unknown;
-}
-
-/** Decode a getTransaction response fetched with `encoding: 'base64'`, using Kit's introspection. */
-export function decodeRpcTransaction(response: Base64TransactionResponse): DecodedRpcTransaction {
-  // The message version is read from the wire bytes; meta supplies the loaded lookup-table addresses.
-  const decoded = decodeTransactionFromRpcResponse({
-    transaction: response.transaction,
-    meta: response.meta,
-  });
-  const messageBytes = Uint8Array.from(decoded.transaction.messageBytes);
-  return {
-    messageBytes,
-    signatures: decoded.transaction.signatures,
-    message: decodeMessage(messageBytes),
-    compiledMessage: decoded.compiledMessage,
-    loadedAddresses: decoded.loadedAddresses,
-  };
 }
 
 /** Why a message could never be valid on Solana, or null. Use it on messages built by hand. */
@@ -102,11 +95,7 @@ export function messageProblem(message: CompiledMessage): string | null {
   return null;
 }
 
-/** Index-based privilege rules from the message header, before any runtime demotion. */
-export function isSignerIndex(message: CompiledMessage, index: number): boolean {
-  return index < message.header.numSignerAccounts;
-}
-
+/** Writability the header requests, before any runtime demotion. */
 export function isWritableIndex(message: CompiledMessage, index: number): boolean {
   const {
     numSignerAccounts: signed,
@@ -116,35 +105,4 @@ export function isWritableIndex(message: CompiledMessage, index: number): boolea
   return index < signed
     ? index < signed - readonlySigned
     : index < message.staticAccounts.length - readonlyUnsigned;
-}
-
-/** Normalise Kit's compiled message and reject structurally impossible ones. */
-function normaliseMessage(compiled: CompiledTransactionMessage): CompiledMessage {
-  const instructions: CompiledInstruction[] =
-    compiled.version === 1
-      ? compiled.instructionHeaders.map((header, i) => ({
-          programIndex: header.programAccountIndex,
-          accountIndices: [...(compiled.instructionPayloads[i]?.instructionAccountIndices ?? [])],
-          data: Uint8Array.from(compiled.instructionPayloads[i]?.instructionData ?? []),
-        }))
-      : compiled.instructions.map((instruction) => ({
-          programIndex: instruction.programAddressIndex,
-          accountIndices: [...(instruction.accountIndices ?? [])],
-          data: Uint8Array.from(instruction.data ?? []),
-        }));
-  const lookups = compiled.version === 0 ? (compiled.addressTableLookups ?? []) : [];
-  const lookupAccountCount = lookups.reduce(
-    (count, table) => count + table.writableIndexes.length + table.readonlyIndexes.length,
-    0,
-  );
-  const message: CompiledMessage = {
-    version: compiled.version,
-    header: compiled.header,
-    staticAccounts: compiled.staticAccounts,
-    lookupAccountCount,
-    instructions,
-  };
-  const problem = messageProblem(message);
-  if (problem) throw new Error(`malformed message: ${problem}`);
-  return message;
 }

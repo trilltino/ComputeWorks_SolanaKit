@@ -1,5 +1,5 @@
-// npm run starter:model -- "<question>"
-// Bounded model loop over validated, read-only Solana tools; the harness selects allowed tools.
+// npm run starter                    offline: one typed tool and a fixed call, no model
+// npm run starter -- "<question>"    bounded model loop over validated, read-only tools
 import { pathToFileURL } from 'node:url';
 import OpenAI from 'openai';
 import type {
@@ -7,8 +7,15 @@ import type {
   ChatCompletionCreateParamsNonStreaming,
   ChatCompletionMessageParam,
 } from 'openai/resources/chat/completions';
-import { createRpc, parseHttpUrl, safeErrorMessage } from '../../solana/index.ts';
-import { createRegistry, runTool, type ToolRegistry, type ToolResult } from '../../tools/index.ts';
+import { z } from 'zod';
+import { createRpc, formatUnits, parseAmount, parseHttpUrl, safeErrorMessage } from '../../solana/index.ts';
+import {
+  createRegistry,
+  defineTool,
+  runTool,
+  type ToolRegistry,
+  type ToolResult,
+} from '../../tools/index.ts';
 import { READ_ONLY_SOLANA_TOOLS, type SolanaToolContext } from '../../tools/solana.ts';
 
 export const LIMITS = Object.freeze({
@@ -21,6 +28,28 @@ export const LIMITS = Object.freeze({
   maxCompletionTokens: 1024,
   maxConversationBytes: 200_000,
   maxQuestionLength: 2000,
+});
+
+/** An example of your own tool: replace run() with business logic. */
+export const formatLamportsTool = defineTool({
+  name: 'format_lamports',
+  description: 'Format an exact integer number of lamports as SOL.',
+  input: z.strictObject({
+    lamports: z
+      .string()
+      .max(20)
+      .regex(/^(0|[1-9][0-9]*)$/)
+      .describe('Unsigned integer lamports'),
+  }),
+  run: ({ lamports }) => {
+    const amount = parseAmount(lamports, 'lamports');
+    return { lamports: amount.toString(), sol: formatUnits(amount, 9) };
+  },
+});
+
+export const OFFLINE_PROPOSED_CALL = Object.freeze({
+  name: 'format_lamports',
+  arguments: '{"lamports":"1500000000"}',
 });
 
 /** The one method this loop needs, so tests and other SDKs can stand in for OpenAI. */
@@ -117,23 +146,38 @@ function refusal(type: string, indexInResponse: number, executedSoFar: number): 
 }
 
 async function main() {
+  const question = process.argv.slice(2).join(' ').trim();
+  if (question) await askModel(question);
+  else await runOfflineCall();
+}
+
+async function runOfflineCall() {
+  const registry = createRegistry([formatLamportsTool]);
+  console.log('Deterministic offline fixture (not model inference):');
+  console.log(JSON.stringify(OFFLINE_PROPOSED_CALL, null, 2));
+  console.log('Tool definition exposed to a model:');
+  console.log(JSON.stringify(registry.definitions[0], null, 2));
+  const result = await runTool(registry, OFFLINE_PROPOSED_CALL.name, OFFLINE_PROPOSED_CALL.arguments, {});
+  console.log('Validated result:');
+  console.log(JSON.stringify(result, null, 2));
+  if (!result.ok) process.exitCode = 1;
+}
+
+async function askModel(question: string) {
   const apiKey = process.env.OPENAI_API_KEY;
   const model = process.env.OPENAI_MODEL;
-  const question = process.argv.slice(2).join(' ').trim();
   if (!apiKey || !model) {
     throw new Error('Set OPENAI_API_KEY and OPENAI_MODEL (and OPENAI_BASE_URL for a compatible server)');
   }
-  if (!question || question.length > LIMITS.maxQuestionLength) {
-    throw new Error(
-      `Usage: npm run starter:model -- "<question of at most ${LIMITS.maxQuestionLength} characters>"`,
-    );
+  if (question.length > LIMITS.maxQuestionLength) {
+    throw new Error(`The question must be at most ${LIMITS.maxQuestionLength} characters`);
   }
   const baseURL = process.env.OPENAI_BASE_URL || undefined;
   if (baseURL) parseHttpUrl(baseURL, 'OPENAI_BASE_URL');
   const client = new OpenAI({ apiKey, baseURL, maxRetries: 0, timeout: LIMITS.requestTimeoutMs });
 
   // Your mandate starts here: the registry is the complete list of what the model may call.
-  const registry = createRegistry(READ_ONLY_SOLANA_TOOLS);
+  const registry = createRegistry<SolanaToolContext>([...READ_ONLY_SOLANA_TOOLS, formatLamportsTool]);
   const context: SolanaToolContext & { signal: AbortSignal } = {
     rpc: createRpc(process.env.SOLANA_RPC_URL),
     signal: AbortSignal.timeout(LIMITS.sessionDeadlineMs),

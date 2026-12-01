@@ -1,4 +1,4 @@
-// Mode A signer-record decoding and trust checks for confidential-compute revision 53e4e42.
+// Mode A signer-record decoding and trust checks, from confidential-compute 53e4e42 (Apache-2.0).
 // Inspection, active status and trust are separate; none proves current key confinement.
 import {
   address,
@@ -7,13 +7,14 @@ import {
   getProgramDerivedAddress,
   type Address,
 } from '@solana/kit';
+import { SYSVAR_CLOCK_ADDRESS } from '@solana/sysvars';
 import {
   decodeAccountData,
   decodeClock,
   deadlineSignal,
   parseAddress,
+  safeErrorMessage,
   toHex,
-  CLOCK_SYSVAR,
   type AccountSnapshot,
   type ClockSnapshot,
   type ReadOptions,
@@ -35,7 +36,7 @@ export const PLATFORMS: Readonly<Record<number, string>> = Object.freeze({
 });
 
 // Upstream consumers trust 1, 2, 3 and 5; NVIDIA lacks authenticated evidence and mock is not hardware.
-export const TRUSTED_PLATFORMS: Readonly<Record<string, number>> = Object.freeze({
+const TRUSTED_PLATFORMS: Readonly<Record<string, number>> = Object.freeze({
   'amd-sev-snp': 1,
   'aws-nitro': 2,
   'gcp-confidential-space': 3,
@@ -99,7 +100,7 @@ export interface TrustExpectation {
    */
   measurement: string;
   /** The verifier you trust. Default: the shared devnet verifier. */
-  verifierProgramId?: string;
+  verifierProgramId?: string | undefined;
 }
 
 /** Decode the packed 154-byte V2 record. Throws on any other size or discriminator. */
@@ -155,16 +156,11 @@ export async function inspectSignerSnapshot(snapshot: SignerSnapshot): Promise<S
     clock.slot <= contextSlot,
     `clock slot ${clock.slot}, context slot ${contextSlot}`,
   );
-  if (!account) {
-    add('record exists', false, `no account at ${recordAddress}`);
-    return result;
-  }
-  add('record exists', true, `at ${recordAddress}`);
-  if (account.owner !== verifierProgramId) {
-    add('owner is verifier program', false, `owner ${account.owner}`);
-    return result;
-  }
-  add('owner is verifier program', true, `owner ${account.owner}`);
+  add('record exists', !!account, account ? `at ${recordAddress}` : `no account at ${recordAddress}`);
+  if (!account) return result;
+  const owned = account.owner === verifierProgramId;
+  add('owner is verifier program', owned, `owner ${account.owner}`);
+  if (!owned) return result;
 
   let record: AttestedSigner;
   try {
@@ -215,7 +211,7 @@ export async function inspectSignerRecord(
   const verifierProgramId = options.verifierProgramId ?? VERIFIER_PROGRAM_ID;
   const [recordAddress] = await signerRecordAddress(signer, verifierProgramId);
   const { context, value } = await rpc
-    .getMultipleAccounts([recordAddress, CLOCK_SYSVAR], {
+    .getMultipleAccounts([recordAddress, SYSVAR_CLOCK_ADDRESS], {
       encoding: 'base64',
       commitment: options.commitment ?? 'finalized',
     })
@@ -225,9 +221,16 @@ export async function inspectSignerRecord(
     signer,
     verifierProgramId,
     contextSlot: context.slot,
-    record: record ? { owner: record.owner, data: decodeAccountData(record.data, 'record data') } : null,
-    clock: clock ? { owner: clock.owner, data: decodeAccountData(clock.data, 'Clock data') } : null,
+    record: snapshotOf(record, 'record data'),
+    clock: snapshotOf(clock, 'Clock data'),
   });
+}
+
+/** The verifier the caller trusts: their configured program, or the shared devnet verifier. */
+export function trustedVerifierProgramId(expected: TrustExpectation): Address {
+  return expected.verifierProgramId === undefined
+    ? VERIFIER_PROGRAM_ID
+    : parseAddress(expected.verifierProgramId, 'expected verifierProgramId');
 }
 
 /**
@@ -241,19 +244,13 @@ export async function verifyTrustedSigner(
   const fresh = await inspectSignerSnapshot(inspection.snapshot);
   const failures = fresh.checks.filter((check) => !check.ok).map((check) => `${check.name}: ${check.detail}`);
 
-  let trustedVerifier: Address | null = null;
   try {
-    trustedVerifier =
-      expected.verifierProgramId === undefined
-        ? VERIFIER_PROGRAM_ID
-        : parseAddress(expected.verifierProgramId, 'expected verifierProgramId');
+    const trusted = trustedVerifierProgramId(expected);
+    if (fresh.verifierProgramId !== trusted) {
+      failures.push(`record is from program ${fresh.verifierProgramId}, not the trusted verifier ${trusted}`);
+    }
   } catch (error) {
-    failures.push(error instanceof Error ? error.message : 'invalid expected verifierProgramId');
-  }
-  if (trustedVerifier && fresh.verifierProgramId !== trustedVerifier) {
-    failures.push(
-      `record is from program ${fresh.verifierProgramId}, not the trusted verifier ${trustedVerifier}`,
-    );
+    failures.push(safeErrorMessage(error));
   }
 
   const platform = Object.hasOwn(TRUSTED_PLATFORMS, expected.platform)
@@ -272,9 +269,8 @@ export async function verifyTrustedSigner(
   }
 
   const { record, state } = fresh;
-  if (!record || !state) {
-    return { verified: false, failures: failures.length > 0 ? failures : ['no decodable record'] };
-  }
+  // A missing or undecodable record has already failed one of the checks above.
+  if (!record || !state) return { verified: false, failures };
   if (platform !== undefined && record.platform !== platform) {
     const name = PLATFORMS[record.platform] ?? 'unknown';
     failures.push(`platform ${record.platform} (${name}) is not the expected ${expected.platform}`);
@@ -290,6 +286,13 @@ export async function verifyTrustedSigner(
     failures.push(`expired at unix ${record.expiresUnix}; cluster time ${fresh.clock.unixTimestamp}`);
   }
   return { verified: failures.length === 0, failures };
+}
+
+function snapshotOf(
+  account: { owner: Address; data: unknown } | null | undefined,
+  label: string,
+): AccountSnapshot | null {
+  return account ? { owner: account.owner, data: decodeAccountData(account.data, label) } : null;
 }
 
 function expectedMeasurement(platform: number, input: unknown): string | null {

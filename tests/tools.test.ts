@@ -3,8 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import type { ChatCompletion } from 'openai/resources/chat/completions';
-import { LIMITS, runToolLoop, type ChatClient } from '../examples/starter/agent.ts';
-import { formatLamportsTool, OFFLINE_PROPOSED_CALL } from '../examples/starter/custom-tool.ts';
+import {
+  formatLamportsTool,
+  LIMITS,
+  OFFLINE_PROPOSED_CALL,
+  runToolLoop,
+  type ChatClient,
+} from '../examples/starter/agent.ts';
 import { createRegistry, defineTool, runTool } from '../tools/index.ts';
 import { READ_ONLY_SOLANA_TOOLS, type SolanaToolContext } from '../tools/solana.ts';
 import { TOKEN_PROGRAMS } from '../solana/balances.ts';

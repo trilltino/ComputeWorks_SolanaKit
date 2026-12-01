@@ -1,4 +1,4 @@
-// Loopback client for the official confidential-compute sidecar at revision 53e4e42.
+// Loopback client for the official sidecar of confidential-compute 53e4e42 (Apache-2.0).
 // Status is only a claim; trust also requires a matching backend and on-chain signer record.
 import type { Address } from '@solana/kit';
 import {
@@ -13,8 +13,8 @@ import {
 } from '../solana/rpc.ts';
 import {
   inspectSignerRecord,
+  trustedVerifierProgramId,
   verifyTrustedSigner,
-  VERIFIER_PROGRAM_ID,
   type SignerInspection,
   type TrustExpectation,
 } from './accounts.ts';
@@ -24,16 +24,13 @@ export const DEFAULT_SIDECAR_URL = 'http://127.0.0.1:8080';
 const MAX_SIDECAR_REQUEST_BYTES = 65_536;
 const MAX_STATUS_RESPONSE_BYTES = 8_192;
 
-type EnclaveMode =
-  'amd_sev_snp' | 'aws_nitro' | 'gcp_confidential_space' | 'nvidia_gpu' | 'intel_tdx' | 'mock';
-
 // Sidecar session states from server.rs; simulated mode cannot sign.
-type SidecarAttestationStatus = 'unattested' | 'simulated' | 'active' | 'expired' | 'unknown';
+const ATTESTATION_STATUSES = ['unattested', 'simulated', 'active', 'expired', 'unknown'] as const;
 
 export type SidecarRoute = '/v1/status' | '/v1/sign' | '/v1/attest' | '/v1/renew';
 
 /** The record platform each enclave mode registers (accounts.ts PLATFORMS). */
-const ENCLAVE_PLATFORMS: Readonly<Record<EnclaveMode, string>> = Object.freeze({
+const ENCLAVE_PLATFORMS = Object.freeze({
   amd_sev_snp: 'amd-sev-snp',
   aws_nitro: 'aws-nitro',
   gcp_confidential_space: 'gcp-confidential-space',
@@ -43,13 +40,8 @@ const ENCLAVE_PLATFORMS: Readonly<Record<EnclaveMode, string>> = Object.freeze({
 });
 // Only AMD and Nitro Mode B evidence binds the workload key for consumer signing.
 const CONSUMER_SIGNING_MODES: ReadonlySet<EnclaveMode> = new Set(['amd_sev_snp', 'aws_nitro']);
-const ATTESTATION_STATUSES: ReadonlySet<string> = new Set([
-  'unattested',
-  'simulated',
-  'active',
-  'expired',
-  'unknown',
-]);
+type EnclaveMode = keyof typeof ENCLAVE_PLATFORMS;
+type SidecarAttestationStatus = (typeof ATTESTATION_STATUSES)[number];
 
 export interface SidecarClient {
   readonly url: URL;
@@ -150,10 +142,7 @@ export async function verifySidecarIdentity(
   expected: TrustExpectation,
   options: ReadOptions = {},
 ): Promise<SidecarIdentity> {
-  const verifierProgramId =
-    expected.verifierProgramId === undefined
-      ? VERIFIER_PROGRAM_ID
-      : parseAddress(expected.verifierProgramId, 'expected verifierProgramId');
+  const verifierProgramId = trustedVerifierProgramId(expected);
   const inspection = await inspectSignerRecord(rpc, status.publicKey, { ...options, verifierProgramId });
   const trust = await verifyTrustedSigner(inspection, expected);
   const sidecarReportsActive = status.attestationStatus === 'active';
@@ -235,7 +224,8 @@ function parseSidecarUrl(input: string): URL {
   if (url.protocol !== 'http:' || (url.hostname !== '127.0.0.1' && url.hostname !== '[::1]')) {
     throw new TypeError('sidecar URL must use http on 127.0.0.1 or [::1]: the sidecar binds loopback only');
   }
-  if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+  // Anything beyond the origin (credentials, path, query, fragment) shows up in href.
+  if (url.href !== `${url.origin}/`) {
     throw new TypeError('sidecar URL must be a bare origin, without credentials, path or query');
   }
   return url;
@@ -246,7 +236,7 @@ function isEnclaveMode(value: unknown): value is EnclaveMode {
 }
 
 function isAttestationStatus(value: unknown): value is SidecarAttestationStatus {
-  return typeof value === 'string' && ATTESTATION_STATUSES.has(value);
+  return (ATTESTATION_STATUSES as readonly unknown[]).includes(value);
 }
 
 function activeDeadlinesHold(status: SidecarStatus): boolean {

@@ -12,13 +12,7 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts",
-    "starter": "node --disable-warning=ExperimentalWarning examples/starter/custom-tool.ts",
-    "starter:model": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/starter/agent.ts",
-    "example:balance": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/solana/balance.ts",
-    "example:message": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/signing/message.ts",
-    "example:confidential-inspect": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/inspect.ts",
-    "example:action-commitment": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/action-commitment.ts",
-    "example:attested-signing": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/confidential-compute/attested-signing.ts"
+    "starter": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env examples/starter/agent.ts"
   },
   "dependencies": {
     "@solana-program/system": "0.16.0",

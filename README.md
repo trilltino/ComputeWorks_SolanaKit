@@ -4,12 +4,13 @@ ComputeWorks SolanaKit provides reusable TypeScript primitives for building veri
 
 ## What You Can Build
 
-| Domain               | You get                                   | Import from                          |
-| -------------------- | ----------------------------------------- | ------------------------------------ |
-| Tools                | Typed, runtime-validated tool calls       | `tools/index.ts`, `tools/solana.ts`  |
-| Solana               | Reads, transactions and ordinary signing  | `solana/index.ts`                    |
-| Confidential compute | Evidence, commitments and sidecar signing | `confidential-compute/index.ts`      |
-| Operator only        | Sidecar enrolment and renewal             | `confidential-compute/enrollment.ts` |
+| Domain               | You get                                  | Import from                          |
+| -------------------- | ---------------------------------------- | ------------------------------------ |
+| Tools                | Typed, runtime-validated tool calls      | `tools/index.ts`, `tools/solana.ts`  |
+| Solana               | Reads, transactions and ordinary signing | `solana/index.ts`                    |
+| Confidential compute | Record checks and commitments            | `confidential-compute/index.ts`      |
+| Sidecar              | Status, identity and signing             | `confidential-compute/runtime.ts`    |
+| Operator only        | Sidecar enrolment and renewal            | `confidential-compute/enrollment.ts` |
 
 ## Quick Start
 
@@ -21,18 +22,13 @@ npm test          # offline: no network, keys, funds or hardware
 npm run starter   # offline: one typed tool and a fixed fixture
 ```
 
-The starter call is deterministic, not model inference. Copy `.env.example` to `.env` for other examples; devnet is the default.
+Without a question, the starter's call is deterministic, not model inference. To ask a model, copy `.env.example` to `.env`, set `OPENAI_API_KEY` and `OPENAI_MODEL` (and `OPENAI_BASE_URL` for a compatible server), then run:
 
-| Command                                                     | Needs                              |
-| ----------------------------------------------------------- | ---------------------------------- |
-| `npm run example:message`                                   | nothing                            |
-| `npm run example:balance -- <ADDRESS>`                      | network                            |
-| `npm run starter:model -- "<question>"`                     | model API key or compatible server |
-| `npm run example:confidential-inspect -- signer <KEY>`      | network                            |
-| `npm run example:confidential-inspect -- transaction <SIG>` | network                            |
-| `npm run example:confidential-inspect -- sidecar`           | official sidecar                   |
-| `npm run example:action-commitment -- <DATA_HEX>`           | network                            |
-| `npm run example:attested-signing -- <TX_FILE>`             | confidential hardware              |
+```sh
+npm run starter -- "<question>"
+```
+
+The model can call the read-only Solana tools and the starter's own tool. Devnet is the default.
 
 ## Start Here
 
@@ -72,17 +68,19 @@ const registry = createRegistry([hasFunds]);
 console.log(await runTool(registry, 'has_funds', '{"lamports":"10"}', {}));
 ```
 
-See `examples/starter/custom-tool.ts`, then register your tool in `examples/starter/agent.ts`. A registry is not authorisation or a sandbox. Built-in read-only tools receive no wallet.
+In `examples/starter/agent.ts`, define your tool beside `formatLamportsTool` and add it to the model's registry. A registry is not authorisation or a sandbox. Built-in read-only tools receive no wallet.
 
 ## Confidential Compute
 
-Use the examples as separate checks:
+`index.ts` works from RPC or saved data. `runtime.ts` needs a running official sidecar, and attested signing needs confidential hardware.
 
-1. `signer <KEY>` checks a Mode A record against trusted platform and measurement expectations.
-2. `transaction <SIGNATURE>` checks execution and Mode B commitments.
-3. `example:action-commitment` computes the bytes hardware evidence must bind.
-4. `sidecar` compares sidecar claims with the chain and your expectations.
-5. `example:attested-signing` signs your supplied transaction and submits nothing.
+Run these as separate checks. Take the expected platform and measurement from a source you trust, never from the workload.
+
+1. `inspectSignerRecord`, then `verifyTrustedSigner`, checks a Mode A record against those expectations.
+2. `inspectTransaction` checks execution and Mode B commitments.
+3. `getSlotHashNonce`, `hashCompiledAction` and `computeCommitment` compute the bytes hardware evidence must bind. Compute them on the exact message you submit.
+4. `verifySidecarIdentity` compares sidecar claims with the chain and your expectations.
+5. `requestAttestedSignature` signs your supplied transaction and submits nothing. Call it only after step 4 reports `verified`.
 
 This is not a confidential-execution demonstration. Decoding shows no acceptance; a commitment shows no attestation; an active record does not prove current confinement; a valid signature proves neither key location nor policy compliance.
 

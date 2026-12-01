@@ -1,11 +1,11 @@
-// V3 action commitments of Solana Confidential Compute ("effective privilege",
-// domain "solana-confidential-compute:action:v1\0"). Ported from
-// Byte-compatible with upstream 53e4e42; older digest formats are intentionally omitted.
+// V3 action commitments ("effective privilege"), ported from
+// solana-foundation/confidential-compute (Apache-2.0) at 53e4e42. Byte-compatible with upstream's
+// vectors; the older digest formats it rejects are omitted.
 import { createHash } from 'node:crypto';
 import { address, getAddressEncoder, type Address } from '@solana/kit';
-import { isSignerIndex, isWritableIndex, messageProblem, type CompiledMessage } from '../solana/message.ts';
+import { isWritableIndex, messageProblem, type CompiledMessage } from '../solana/message.ts';
 
-export const ACTION_COMMITMENT_DOMAIN = new TextEncoder().encode('solana-confidential-compute:action:v1\0');
+const ACTION_COMMITMENT_DOMAIN = new TextEncoder().encode('solana-confidential-compute:action:v1\0');
 const UPGRADEABLE_LOADER = address('BPFLoaderUpgradeab1e11111111111111111111111');
 
 // Solana 2.3.1 ReservedAccountKeys, as listed upstream: a requested write to any of these is rejected.
@@ -49,8 +49,8 @@ const sha256 = (...parts: Uint8Array[]): Uint8Array => {
   return new Uint8Array(h.digest());
 };
 const u32 = (n: number): Uint8Array => {
-  const b = new Uint8Array(4);
-  new DataView(b.buffer).setUint32(0, n, true);
+  const b = Buffer.alloc(4);
+  b.writeUInt32LE(n);
   return b;
 };
 
@@ -120,7 +120,7 @@ export function hashCompiledAction(message: CompiledMessage, consumerIndex: numb
     const calledAsProgram = instructions.some((instruction) => instruction.programIndex === index);
     return {
       address: key,
-      isSigner: isSignerIndex(message, index),
+      isSigner: index < message.header.numSignerAccounts,
       isWritable: requestedWritable && (upgradeableLoaderPresent || !calledAsProgram),
     };
   });

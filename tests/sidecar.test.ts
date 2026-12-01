@@ -28,18 +28,15 @@ import {
   type Instruction,
 } from '@solana/kit';
 import { getSysvarSlotHashesEncoder } from '@solana/sysvars';
+import { getSlotHashNonce, VERIFIER_PROGRAM_ID } from '../confidential-compute/index.ts';
 import {
   createSidecarClient,
   getSidecarStatus,
-  getSlotHashNonce,
   requestAttestedSignature,
   verifySidecarIdentity,
-  AMD_MODE_B_INSTRUCTION_DATA_SIZE,
-  VERIFIER_PROGRAM_ID,
-} from '../confidential-compute/index.ts';
+} from '../confidential-compute/runtime.ts';
 import { signerRecordAddress } from '../confidential-compute/accounts.ts';
-import { SidecarHttpError } from '../confidential-compute/sidecar.ts';
-import { parseSidecarStatus } from '../confidential-compute/sidecar.ts';
+import { parseSidecarStatus, SidecarHttpError } from '../confidential-compute/sidecar.ts';
 import { createSidecarOperator } from '../confidential-compute/enrollment.ts';
 import { PACKET_DATA_SIZE } from '../solana/message.ts';
 import {
@@ -579,9 +576,4 @@ test('nonce: the newest SlotHashes entry, refused when stale, foreign or empty',
   await assert.rejects(getSlotHashNonce(sysvar([{ slot: 1_001n, hash }])), /not fresh/);
   await assert.rejects(getSlotHashNonce(sysvar([{ slot: 998n, hash }], addressOf(filled(3)))), /malformed/);
   await assert.rejects(getSlotHashNonce(sysvar([])), /empty/);
-});
-
-test('packet size: an AMD Mode B verifier instruction alone exceeds the legacy and v0 limit', () => {
-  assert.equal(AMD_MODE_B_INSTRUCTION_DATA_SIZE, 1265);
-  assert.ok(AMD_MODE_B_INSTRUCTION_DATA_SIZE > PACKET_DATA_SIZE);
 });

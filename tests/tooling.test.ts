@@ -36,25 +36,17 @@ test('the Solana skill is pinned to a commit and content hash', () => {
   );
 });
 
-test('every npm script the README documents exists and points at a file in the repository', () => {
+test('the starter command the README documents points at a file in the repository', () => {
   const scripts: Record<string, string> = JSON.parse(read('package.json')).scripts;
-  const documented = new Set(
-    [...read('README.md').matchAll(/(?:npm run |`)(example:[\w-]+|starter(?::[\w-]+)?)(?=[\s`])/g)].map(
-      (match) => match[1] ?? '',
-    ),
-  );
-  assert.ok(documented.size >= 7);
-  for (const name of documented) {
-    assert.ok(scripts[name], `README names npm run ${name}`);
-    const file = scripts[name]?.split(' ').find((part) => part.endsWith('.ts'));
-    assert.ok(file && existsSync(new URL(`../${file}`, import.meta.url)), `${name} runs ${file}`);
-  }
+  assert.match(read('README.md'), /npm run starter\b/);
+  const file = scripts.starter?.split(' ').find((part) => part.endsWith('.ts'));
+  assert.ok(file && existsSync(new URL(`../${file}`, import.meta.url)), `starter runs ${file}`);
 });
 
 test('AGENTS.md public entry points exist', () => {
   const agents = read('AGENTS.md');
   const line = agents.split('\n').find((l) => l.startsWith('Public entry points are')) ?? '';
   const entries = [...line.matchAll(/`([\w/-]+\.ts)`/g)].map((match) => match[1] ?? '');
-  assert.ok(entries.length >= 5);
+  assert.ok(entries.length >= 6);
   for (const entry of entries) assert.ok(existsSync(new URL(`../${entry}`, import.meta.url)), entry);
 });

@@ -1,4 +1,4 @@
-// Restricted transaction signing through the official sidecar at revision 53e4e42.
+// Restricted signing through the official sidecar of confidential-compute 53e4e42 (Apache-2.0).
 // It verifies the returned message/signature, never submits and never falls back to another key.
 import {
   getBase58Decoder,
@@ -7,6 +7,7 @@ import {
   verifySignature,
   type Address,
   type Signature,
+  type SignatureBytes,
 } from '@solana/kit';
 import { decodeWireTransaction, PACKET_DATA_SIZE, type DecodedTransaction } from '../solana/message.ts';
 import { decodeBase64, isRecord, parseAddress, type CallOptions } from '../solana/rpc.ts';
@@ -93,14 +94,12 @@ async function verifySignedResponse(
   if (Buffer.compare(returned.messageBytes, sent.messageBytes) !== 0) {
     throw new Error('the sidecar returned a different message than the one sent');
   }
-  const before = new Map(Object.entries(sent.signatures));
-  const after = new Map(Object.entries(returned.signatures));
-  if (before.size !== after.size) throw new Error('the sidecar changed the number of signatures');
-  for (const [address, original] of before) {
-    if (address === signer) continue;
-    const now = after.get(address) ?? null;
-    if (original === null ? now !== null : now === null || Buffer.compare(original, now) !== 0) {
-      throw new Error(`the sidecar changed the signature slot of ${address}`);
+  // Identical message bytes mean identical signer slots; only the workload slot may change.
+  for (const [slot, original] of Object.entries(sent.signatures) as [Address, SignatureBytes | null][]) {
+    const now = returned.signatures[slot] ?? null;
+    const unchanged = original && now ? Buffer.compare(original, now) === 0 : original === now;
+    if (slot !== signer && !unchanged) {
+      throw new Error(`the sidecar changed the signature slot of ${slot}`);
     }
   }
   const signature = returned.signatures[signer];

@@ -1,9 +1,10 @@
-// Confidential-compute transaction inspection using upstream 53e4e42 wire layouts.
+// Transaction inspection using confidential-compute 53e4e42 (Apache-2.0) wire layouts.
 // Structure, commitment matching and execution are separate facts, not proof of authorisation.
 import { getAddressDecoder, getBase58Decoder, isSignature, type Address } from '@solana/kit';
-import { decodeRpcTransaction, type CompiledMessage } from '../solana/message.ts';
+import { decodeWireTransaction, type CompiledMessage } from '../solana/message.ts';
 import {
   deadlineSignal,
+  decodeAccountData,
   jsonBigintReplacer,
   toHex,
   type CallOptions,
@@ -46,13 +47,6 @@ const MODE_BYTE_INSTRUCTIONS: ReadonlySet<string> = new Set([
   '1f022868459bea78',
 ]);
 const SNP_REPORT_SIZE = 1184;
-/**
- * Upstream VERIFY_ATOMIC_WITH_NONCE_IX_LEN (sdks/typescript/src/index.ts): discriminator, 72-byte
- * header, raw SNP report and nonce bump, 1,265 bytes. On its own it exceeds PACKET_DATA_SIZE, so no
- * legacy or v0 AMD Mode B transaction exists; upstream's builders throw PacketTooLargeError. A
- * 4,096-byte v1 transaction could hold it, but upstream's Mode B builders do not make one.
- */
-export const AMD_MODE_B_INSTRUCTION_DATA_SIZE = 8 + 72 + SNP_REPORT_SIZE + 1;
 
 interface VerifierInstruction {
   index: number;
@@ -101,20 +95,13 @@ interface TransactionInspection extends MessageInspection {
 }
 
 export function decodeVerifierInstruction(index: number, data: Uint8Array): VerifierInstruction {
-  if (data.length < 8) {
-    return {
-      index,
-      discriminator: toHex(data),
-      name: 'unrecognised verifier instruction',
-      malformed: 'shorter than a discriminator',
-    };
-  }
   const discriminator = toHex(data.subarray(0, 8));
   const decoded: VerifierInstruction = {
     index,
     discriminator,
     name: INSTRUCTIONS[discriminator] ?? 'unrecognised verifier instruction',
   };
+  if (data.length < 8) return { ...decoded, malformed: 'shorter than a discriminator' };
   const readSnpReport = (offset: number) => {
     if (data.length < offset + SNP_REPORT_SIZE) {
       decoded.malformed = 'truncated SNP report';
@@ -195,7 +182,7 @@ export async function inspectTransaction(
     };
   }
 
-  const decoded = decodeRpcTransaction(response);
+  const decoded = decodeWireTransaction(decodeAccountData(response.transaction, 'transaction'));
   const firstSignature = decoded.signatures[decoded.message.staticAccounts[0] as Address];
   if (!firstSignature || getBase58Decoder().decode(firstSignature) !== signatureInput) {
     throw new Error('RPC returned a different transaction than the one requested');

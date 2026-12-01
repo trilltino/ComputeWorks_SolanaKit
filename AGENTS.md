@@ -4,7 +4,7 @@
 
 Small TypeScript primitives that let ComputeWorks Track 3 participants build verifiable AI agents on Solana. Participants write the solution. Extend an existing primitive; do not generate another framework.
 
-Three domains, one npm package, one human-facing README, independent examples:
+Three domains, one npm package, one human-facing README, one starter example:
 
 - `solana/`: reads, transactions and ordinary signing.
 - `tools/`: typed tool registration and execution.
@@ -16,7 +16,7 @@ No harness, policy engine, sandbox, receipt or evidence protocol, evidence check
 
 ## Module boundaries
 
-Public entry points are `solana/index.ts`, `tools/index.ts`, `tools/solana.ts`, `confidential-compute/index.ts` and `confidential-compute/enrollment.ts`. Examples import them; top-level modules never import from `examples/`. Keep generic tool registration separate from Solana tools and provider-specific model requests. No root barrel.
+Public entry points are `solana/index.ts`, `tools/index.ts`, `tools/solana.ts`, `confidential-compute/index.ts`, `confidential-compute/runtime.ts` and `confidential-compute/enrollment.ts`. The starter imports them; top-level modules never import from `examples/`. Keep generic tool registration separate from Solana tools and provider-specific model requests. No root barrel.
 
 ## Code
 

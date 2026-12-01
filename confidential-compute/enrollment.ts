@@ -1,4 +1,4 @@
-// Operator-only attestation and key-renewal routes for the official sidecar at revision 53e4e42.
+// Operator-only attest and renew routes of the confidential-compute 53e4e42 sidecar (Apache-2.0).
 // Keep the token outside app/model code and never retry blindly: a transaction may have landed.
 import { readFileSync, statSync } from 'node:fs';
 import type { Address } from '@solana/kit';
@@ -50,10 +50,7 @@ interface SidecarOperatorConfig {
 /** Load the operator token from its file and return the two operator calls. Sends nothing yet. */
 export function createSidecarOperator(config: SidecarOperatorConfig): SidecarOperator {
   const authorization = `Bearer ${readToken(config.tokenFile)}`;
-  const client = createSidecarClient({
-    ...(config.url === undefined ? {} : { url: config.url }),
-    ...(config.fetch === undefined ? {} : { fetch: config.fetch }),
-  });
+  const client = createSidecarClient(config);
   const call = (route: SidecarRoute, options: CallOptions = {}) =>
     enroll(client, route, authorization, options);
   return Object.freeze({
@@ -86,39 +83,35 @@ async function enroll(
   if (status === 429) return { status: 'rate-limited', retryAfterSeconds: retryAfter(headers) };
   if (status !== 200) return { status: 'failed', httpStatus: status, reason: errorReason(body) };
   try {
-    return route === '/v1/renew' ? parseRenewal(body) : parseAttestation(body);
+    return parseEnrollment(route, body);
   } catch (error) {
     return { status: 'unknown', reason: `HTTP 200 with an unreadable body: ${safeErrorMessage(error)}` };
   }
 }
 
-function parseAttestation(body: unknown): EnrollmentOutcome {
+function parseEnrollment(route: SidecarRoute, body: unknown): EnrollmentOutcome {
   if (!isRecord(body) || body.success !== true || typeof body.simulated !== 'boolean') {
-    throw new TypeError('not an attest response');
+    throw new TypeError(`not a ${route} response`);
   }
+  const { simulated } = body;
+  const expiresSlot = integer(body.expires_slot, 'expires_slot');
+  if (route === '/v1/renew') {
+    return {
+      status: 'rotated',
+      simulated,
+      previousKey: parseAddress(body.previous_key, 'previous_key'),
+      newKey: parseAddress(body.new_key, 'new_key'),
+      expiresSlot,
+    };
+  }
+  const expiresUnix = body.expires_unix_timestamp ?? null;
   return {
     status: 'enrolled',
-    simulated: body.simulated,
+    simulated,
     publicKey: parseAddress(body.public_key, 'public_key'),
-    expiresSlot: integer(body.expires_slot, 'expires_slot'),
+    expiresSlot,
     nonceSlot: body.nonce_slot === null ? null : integer(body.nonce_slot, 'nonce_slot'),
-    expiresUnixTimestamp:
-      body.expires_unix_timestamp === null || body.expires_unix_timestamp === undefined
-        ? null
-        : integer(body.expires_unix_timestamp, 'expires_unix_timestamp'),
-  };
-}
-
-function parseRenewal(body: unknown): EnrollmentOutcome {
-  if (!isRecord(body) || body.success !== true || typeof body.simulated !== 'boolean') {
-    throw new TypeError('not a renew response');
-  }
-  return {
-    status: 'rotated',
-    simulated: body.simulated,
-    previousKey: parseAddress(body.previous_key, 'previous_key'),
-    newKey: parseAddress(body.new_key, 'new_key'),
-    expiresSlot: integer(body.expires_slot, 'expires_slot'),
+    expiresUnixTimestamp: expiresUnix === null ? null : integer(expiresUnix, 'expires_unix_timestamp'),
   };
 }
 

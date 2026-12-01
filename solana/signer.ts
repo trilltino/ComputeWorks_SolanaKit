@@ -171,10 +171,7 @@ export async function confirmTransaction(
   options: CallOptions & { commitment?: 'confirmed' | 'finalized'; pollIntervalMs?: number } = {},
 ): Promise<Confirmation> {
   const target = options.commitment ?? 'confirmed';
-  const abortSignal = deadlineSignal({
-    timeoutMs: options.timeoutMs ?? 90_000,
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
+  const abortSignal = deadlineSignal({ ...options, timeoutMs: options.timeoutMs ?? 90_000 });
   try {
     for (;;) {
       const [
@@ -187,18 +184,13 @@ export async function confirmTransaction(
         rpc.getBlockHeight({ commitment: 'finalized' }).send({ abortSignal }),
       ]);
       if (status) {
+        const slot = status.slot.toString();
         if (status.err !== null) {
-          return {
-            status: 'failed',
-            slot: status.slot.toString(),
-            error: JSON.stringify(status.err, jsonBigintReplacer),
-          };
+          return { status: 'failed', slot, error: JSON.stringify(status.err, jsonBigintReplacer) };
         }
-        if (status.confirmationStatus === 'finalized') {
-          return { status: 'finalized', slot: status.slot.toString() };
-        }
-        if (target === 'confirmed' && status.confirmationStatus === 'confirmed') {
-          return { status: 'confirmed', slot: status.slot.toString() };
+        const reached = status.confirmationStatus;
+        if (reached === 'finalized' || (reached === 'confirmed' && target === 'confirmed')) {
+          return { status: reached, slot };
         }
       } else if (finalizedHeight > signed.lastValidBlockHeight) {
         return { status: 'expired' };
@@ -206,9 +198,9 @@ export async function confirmTransaction(
       await sleep(options.pollIntervalMs ?? 1000, undefined, { signal: abortSignal });
     }
   } catch (error) {
-    if (abortSignal.aborted) {
-      return { status: 'unknown', reason: 'deadline passed before the outcome was known' };
-    }
-    return { status: 'unknown', reason: safeErrorMessage(error) };
+    const reason = abortSignal.aborted
+      ? 'deadline passed before the outcome was known'
+      : safeErrorMessage(error);
+    return { status: 'unknown', reason };
   }
 }

@@ -73,12 +73,11 @@ function parseTokenAccount(entry: unknown, program: TokenProgramName, owner: str
   if (!isRecord(entry) || !isRecord(entry.account) || !isRecord(entry.account.data)) {
     throw new Error('Unexpected token account shape');
   }
-  const { account } = entry;
-  const data = entry.account.data;
-  if (account.owner !== TOKEN_PROGRAMS[program] || data.program !== program) {
+  const { data } = entry.account;
+  if (entry.account.owner !== TOKEN_PROGRAMS[program] || data.program !== program) {
     throw new Error(`Token account is not owned by ${program}`);
   }
-  const parsed = data.parsed;
+  const { parsed } = data;
   if (
     !isRecord(parsed) ||
     parsed.type !== 'account' ||
@@ -89,7 +88,7 @@ function parseTokenAccount(entry: unknown, program: TokenProgramName, owner: str
   }
   const { info } = parsed;
   const tokenAmount = parsed.info.tokenAmount;
-  const decimals = tokenAmount.decimals;
+  const { decimals } = tokenAmount;
   if (typeof decimals !== 'number' || !Number.isInteger(decimals) || decimals < 0 || decimals > 255) {
     throw new Error('Invalid token decimals');
   }
@@ -128,7 +127,7 @@ export async function getTokenBalances(
       )
       .send({ abortSignal });
     const accounts = (value as unknown[]).map((entry) => parseTokenAccount(entry, program, wallet));
-    accounts.sort((a, b) => (a.mint === b.mint ? compare(a.account, b.account) : compare(a.mint, b.mint)));
+    accounts.sort((a, b) => compare(a.mint, b.mint) || compare(a.account, b.account));
     return { program, slot: context.slot.toString(), accounts };
   };
   let results: Awaited<ReturnType<typeof query>>[];

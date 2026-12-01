@@ -1,7 +1,7 @@
 // Typed model-tool registry with one Zod schema for runtime, TypeScript and JSON Schema.
 // Models only propose calls; the application owns authorisation and isolation.
 import { z } from 'zod';
-import { deadlineSignal, safeErrorMessage } from '../solana/rpc.ts';
+import { deadlineSignal, jsonBigintReplacer, safeErrorMessage } from '../solana/rpc.ts';
 
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const DEFAULT_LIMITS: Readonly<ToolLimits> = Object.freeze({
@@ -101,25 +101,15 @@ export async function runTool<Context>(
     return failure(`invalid arguments: ${issues.join('; ')}`);
   }
 
-  const signal = deadlineSignal({
-    timeoutMs: limits.timeoutMs,
-    ...(context.signal ? { signal: context.signal } : {}),
-  });
-  if (signal.aborted) return failure('tool call timed out or was cancelled');
-  let running: Promise<unknown>;
-  try {
-    running = Promise.resolve(tool.run(input.data, { ...context, signal }));
-  } catch (error) {
-    return failure(safeErrorMessage(error));
-  }
-  // A tool that rejects after the deadline must not become an unhandled rejection.
-  running.catch(() => {});
-
+  const signal = deadlineSignal({ timeoutMs: limits.timeoutMs, signal: context.signal });
   let output: unknown;
   try {
-    const outcome = await Promise.race([running.then((value) => ({ value })), abortion(signal)]);
-    if (!('value' in outcome)) return failure('tool call timed out or was cancelled');
-    output = outcome.value;
+    signal.throwIfAborted();
+    // The first of the tool and the deadline settles this; a late tool rejection stays handled.
+    output = await new Promise((resolve, reject) => {
+      signal.addEventListener('abort', reject, { once: true });
+      Promise.resolve(tool.run(input.data, { ...context, signal })).then(resolve, reject);
+    });
   } catch (error) {
     return failure(signal.aborted ? 'tool call timed out or was cancelled' : safeErrorMessage(error));
   }
@@ -139,18 +129,10 @@ function jsonSchemaOf(tool: Tool<unknown>): Readonly<Record<string, unknown>> {
   return Object.freeze(schema);
 }
 
-function abortion(signal: AbortSignal): Promise<{ aborted: true }> {
-  return new Promise((resolve) =>
-    signal.addEventListener('abort', () => resolve({ aborted: true }), { once: true }),
-  );
-}
-
 function serialise(output: unknown, maxBytes: number): ToolResult {
   let json: string | undefined;
   try {
-    json = JSON.stringify(output, (_key, value: unknown) =>
-      typeof value === 'bigint' ? value.toString() : value,
-    );
+    json = JSON.stringify(output, jsonBigintReplacer);
   } catch {
     return failure('the tool result is not JSON-serialisable');
   }

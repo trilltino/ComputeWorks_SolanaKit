@@ -11,20 +11,18 @@ import {
   type Commitment,
   type RpcTransport,
 } from '@solana/kit';
-import { getSysvarClockDecoder, SYSVAR_CLOCK_ADDRESS } from '@solana/sysvars';
+import { getSysvarClockDecoder } from '@solana/sysvars';
 
-export const DEVNET_RPC_URL = 'https://api.devnet.solana.com';
+const DEVNET_RPC_URL = 'https://api.devnet.solana.com';
 
 /** CAIP-2 identifiers: "solana:" + the first 32 characters of the genesis hash. */
 export const SOLANA_NETWORKS = {
   devnet: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
-  testnet: 'solana:4uhcVJyU9pJkvQyS88uRDiswHXSCkY3z',
   mainnet: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
 } as const;
 
-export const CLOCK_SYSVAR = SYSVAR_CLOCK_ADDRESS;
 export const U64_MAX = 2n ** 64n - 1n;
-const SYSVAR_PROGRAM = address('Sysvar1111111111111111111111111111111111111');
+export const SYSVAR_PROGRAM = address('Sysvar1111111111111111111111111111111111111');
 const CLOCK_DECODER = getSysvarClockDecoder();
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -53,7 +51,7 @@ export interface CallOptions {
   /** Per-call deadline. Default 15 s. */
   timeoutMs?: number;
   /** Cancels the call from the caller's side. */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 }
 
 export interface ReadOptions extends CallOptions {
@@ -123,7 +121,7 @@ export function deadlineSignal(options: CallOptions = {}): AbortSignal {
 /** CAIP-2 from genesis hash only; use getClusterIdentity to detect Surfpool. */
 export async function getClusterNetwork(rpc: SolanaRpc, options: CallOptions = {}): Promise<string> {
   const genesisHash = await rpc.getGenesisHash().send({ abortSignal: deadlineSignal(options) });
-  return `solana:${genesisHash.slice(0, 32)}`;
+  return networkOf(genesisHash);
 }
 
 interface ClusterIdentity {
@@ -145,7 +143,7 @@ export async function getClusterIdentity(
   ]);
   const reported: unknown = version; // Kit's type omits fields a simulator adds
   const surfnet = isRecord(reported) && typeof reported['surfnet-version'] === 'string';
-  return { network: `solana:${genesisHash.slice(0, 32)}`, simulator: surfnet ? 'surfnet' : null };
+  return { network: networkOf(genesisHash), simulator: surfnet ? 'surfnet' : null };
 }
 
 /** Kit's parser: base58 that decodes to exactly 32 bytes. */
@@ -188,16 +186,13 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
-
-/** Canonical base64 only: Buffer.from() alone silently skips invalid characters. */
 export function decodeBase64(value: unknown, label = 'base64 data'): Uint8Array {
-  if (typeof value !== 'string' || value.length % 4 !== 0 || !BASE64.test(value)) {
-    throw new TypeError(`${label} is not valid base64`);
+  const bytes = typeof value === 'string' ? Buffer.from(value, 'base64') : null;
+  // Only canonical base64 re-encodes to itself; Buffer.from() alone skips invalid characters.
+  if (!bytes || bytes.toString('base64') !== value) {
+    throw new TypeError(`${label} is not canonical base64`);
   }
-  const bytes = Buffer.from(value, 'base64');
-  if (bytes.toString('base64') !== value) throw new TypeError(`${label} is not canonical base64`);
-  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return new Uint8Array(bytes);
 }
 
 /** Account data as Kit returns it for `encoding: 'base64'`. */
@@ -258,6 +253,8 @@ export const toHex = (bytes: Uint8Array): string =>
 /** JSON.stringify replacer for RPC values, which Kit returns as bigint. */
 export const jsonBigintReplacer = (_key: string, value: unknown): unknown =>
   typeof value === 'bigint' ? value.toString() : value;
+
+const networkOf = (genesisHash: string) => `solana:${genesisHash.slice(0, 32)}`;
 
 const URL_PATTERN = /[a-z][a-z0-9+.-]*:\/\/[^\s'"<>]+/gi;
 const AUTH_SCHEME_PATTERN = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi;

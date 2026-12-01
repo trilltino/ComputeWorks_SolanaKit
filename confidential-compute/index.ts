@@ -1,5 +1,6 @@
-// Public confidential-compute inspection, commitment, nonce and sidecar primitives.
-// Nothing here creates evidence; operator routes remain isolated in enrollment.ts.
+// Public confidential-compute inspection, commitment and nonce primitives. They need RPC or saved
+// data, not a sidecar. Nothing here creates evidence. The sidecar client is a separate entry point:
+// runtime.ts.
 export {
   inspectSignerRecord,
   inspectSignerSnapshot,
@@ -10,11 +11,4 @@ export {
 } from './accounts.ts';
 export { computeCommitment, hashCompiledAction } from './action-hash.ts';
 export { getSlotHashNonce, MAX_NONCE_AGE_SLOTS } from './nonce.ts';
-export {
-  createSidecarClient,
-  getSidecarStatus,
-  verifySidecarIdentity,
-  DEFAULT_SIDECAR_URL,
-} from './sidecar.ts';
-export { requestAttestedSignature } from './signing.ts';
-export { inspectMessage, inspectTransaction, AMD_MODE_B_INSTRUCTION_DATA_SIZE } from './transactions.ts';
+export { inspectMessage, inspectTransaction } from './transactions.ts';
