@@ -13,6 +13,7 @@ import {
   type MessagePartialSigner,
 } from '@solana/kit';
 import {
+  buildMemo,
   buildSolTransfer,
   confirmTransaction,
   generateDevKey,
@@ -22,11 +23,14 @@ import {
   submitTransaction,
   verifyMessage,
 } from '../solana/signer.ts';
+import { decodeWireTransaction, PACKET_DATA_SIZE } from '../solana/message.ts';
 import { BLOCKHASH, fakeRpc, type Call } from './helpers.ts';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const DEVNET_GENESIS = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
 const MAINNET_GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+/** Memo v4, the program @solana-program/memo 0.16.0 targets. */
+const MEMO_PROGRAM = 'Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH';
 
 test('signature verifies only for the exact bytes and the signing key', async () => {
   const key = await generateDevKey();
@@ -125,6 +129,54 @@ test('transfer is built and signed without being sent; amounts and recipients ar
     await assert.rejects(buildSolTransfer(rpc, from, to, bad as bigint), Error, String(bad));
   }
   await assert.rejects(buildSolTransfer(rpc, from, '1'.repeat(33), 1n), TypeError);
+});
+
+test('memo is built and signed without being sent: exact bytes, signed by the payer', async () => {
+  const calls: Call[] = [];
+  const rpc = blockhashRpc(calls);
+  const key = await generateDevKey();
+  const memo = 'record sha256:9f86d081 ✓';
+  const signed = await signTransaction(await buildMemo(rpc, key, memo));
+  assert.deepEqual(
+    calls.map((c) => c.method),
+    ['getLatestBlockhash'],
+  ); // no implicit broadcast
+  const { message, messageBytes, signatures } = decodeWireTransaction(
+    Buffer.from(signed.wireBase64, 'base64'),
+  );
+  assert.equal(message.instructions.length, 1);
+  const [instruction] = message.instructions;
+  assert.ok(instruction);
+  assert.equal(message.staticAccounts[instruction.programIndex], MEMO_PROGRAM);
+  assert.equal(new TextDecoder().decode(instruction.data), memo);
+  assert.deepEqual(
+    instruction.accountIndices.map((index) => message.staticAccounts[index]),
+    [key.address],
+  );
+  const sig = signatures[key.address];
+  assert.ok(sig);
+  assert.equal(await verifyMessage(key.address, messageBytes, sig), true);
+});
+
+test('memo limits count UTF-8 bytes; invalid text is refused before any RPC call', async () => {
+  const key = await generateDevKey();
+  const largest = 'é'.repeat(256); // 512 bytes
+  const signed = await signTransaction(await buildMemo(blockhashRpc([]), key, largest));
+  assert.ok(Buffer.from(signed.wireBase64, 'base64').length <= PACKET_DATA_SIZE);
+  const calls: Call[] = [];
+  const rpc = blockhashRpc(calls);
+  const cases: [unknown, RegExp][] = [
+    ['', /1 to 512/],
+    [`${largest}a`, /1 to 512/],
+    [String.fromCharCode(0xd800), /well-formed/], // a lone surrogate
+    [42, /well-formed/],
+    [undefined, /well-formed/],
+    [new Uint8Array([1]), /well-formed/],
+  ];
+  for (const [memo, pattern] of cases) {
+    await assert.rejects(buildMemo(rpc, key, memo), pattern, String(memo));
+  }
+  assert.equal(calls.length, 0);
 });
 
 test('submission: refuses mainnet by default, sends once, checks the returned signature', async () => {

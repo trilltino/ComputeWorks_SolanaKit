@@ -11,6 +11,7 @@ export {
 } from './rpc.ts';
 export { getSolBalance, getTokenBalances } from './balances.ts';
 export {
+  buildMemo,
   buildSolTransfer,
   confirmTransaction,
   generateDevKey,

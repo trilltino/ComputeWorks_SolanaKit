@@ -40,9 +40,12 @@ The calls most Track 3 projects need first:
 | Give a model read access   | `READ_ONLY_SOLANA_TOOLS`                                                                       |
 | Read the chain             | `createRpc`, `getSolBalance`, `getTokenBalances`, `getClusterIdentity`                         |
 | Sign and check a message   | `loadKeypairFile` or `generateDevKey`, `signMessage`, `verifyMessage`                          |
+| Record a hash on chain     | `buildMemo`, `signTransaction`, `submitTransaction`, `confirmTransaction`                      |
 | Send SOL                   | `buildSolTransfer`, `signTransaction`, `submitTransaction`, `confirmTransaction`               |
 | Check attestation records  | `inspectSignerRecord`, `verifyTrustedSigner`, `inspectTransaction`                             |
 | Sign on confidential hosts | `createSidecarClient`, `getSidecarStatus`, `verifySidecarIdentity`, `requestAttestedSignature` |
+
+A memo is public and permanent, so record a hash rather than the data. To read one back, fetch the transaction and pass its bytes to `decodeWireTransaction`: the memo is the instruction data. Check that it succeeded and who signed it.
 
 ## Add a Tool
 

@@ -18,6 +18,7 @@ import {
   signTransactionMessageWithSigners,
   verifySignature,
   type Base64EncodedWireTransaction,
+  type Instruction,
   type KeyPairSigner,
   type MessagePartialSigner,
   type Signature,
@@ -25,6 +26,7 @@ import {
   type TransactionMessageWithBlockhashLifetime,
   type TransactionSigner,
 } from '@solana/kit';
+import { getAddMemoInstruction } from '@solana-program/memo';
 import { getTransferSolInstruction } from '@solana-program/system';
 import {
   jsonBigintReplacer,
@@ -37,6 +39,9 @@ import {
   type CallOptions,
   type SolanaRpc,
 } from './rpc.ts';
+
+/** Longest memo built here, in UTF-8 bytes: room for a record hash and a label. */
+const MAX_MEMO_BYTES = 512;
 
 /** Load a development wallet from a `solana-keygen` JSON file. Kit checks the public key matches the private key. */
 export async function loadKeypairFile(path: string): Promise<KeyPairSigner> {
@@ -96,19 +101,23 @@ export async function buildSolTransfer(
 ) {
   const amount = parseAmount(lamports, 'lamports', { positive: true });
   const destination = parseAddress(to, 'recipient');
-  const { value: blockhash } = await rpc
-    .getLatestBlockhash({ commitment: 'confirmed' })
-    .send({ abortSignal: deadlineSignal(options) });
-  return pipe(
-    createTransactionMessage({ version: 0 }),
-    (message) => setTransactionMessageFeePayerSigner(from, message),
-    (message) => setTransactionMessageLifetimeUsingBlockhash(blockhash, message),
-    (message) =>
-      appendTransactionMessageInstruction(
-        getTransferSolInstruction({ source: from, destination, amount }),
-        message,
-      ),
-  );
+  const transfer = getTransferSolInstruction({ source: from, destination, amount });
+  return buildMessage(rpc, from, transfer, options);
+}
+
+/**
+ * Construction only: a v0 memo that `signer` signs and pays for, such as the hash of a record.
+ * A memo is public and permanent: never put secrets or private data in it. One RPC call.
+ */
+export async function buildMemo(
+  rpc: SolanaRpc,
+  signer: TransactionSigner,
+  memo: unknown,
+  options: CallOptions = {},
+) {
+  // Listing the signer makes the Memo program verify and log who approved the text.
+  const instruction = getAddMemoInstruction({ memo: parseMemo(memo), signers: [signer] });
+  return buildMessage(rpc, signer, instruction, options);
 }
 
 type SignableBlockhashMessage = Parameters<typeof signTransactionMessageWithSigners>[0] &
@@ -203,4 +212,34 @@ export async function confirmTransaction(
       : safeErrorMessage(error);
     return { status: 'unknown', reason };
   }
+}
+
+/** A v0 message holding one instruction, with a confirmed blockhash lifetime. */
+async function buildMessage<TInstruction extends Instruction>(
+  rpc: SolanaRpc,
+  feePayer: TransactionSigner,
+  instruction: TInstruction,
+  options: CallOptions,
+) {
+  const { value: blockhash } = await rpc
+    .getLatestBlockhash({ commitment: 'confirmed' })
+    .send({ abortSignal: deadlineSignal(options) });
+  return pipe(
+    createTransactionMessage({ version: 0 }),
+    (message) => setTransactionMessageFeePayerSigner(feePayer, message),
+    (message) => setTransactionMessageLifetimeUsingBlockhash(blockhash, message),
+    (message) => appendTransactionMessageInstruction(instruction, message),
+  );
+}
+
+function parseMemo(value: unknown): string {
+  // A lone surrogate is replaced on encoding, so the chain would record different text.
+  if (typeof value !== 'string' || Buffer.from(value, 'utf8').toString('utf8') !== value) {
+    throw new TypeError('memo must be a well-formed string');
+  }
+  const length = Buffer.byteLength(value);
+  if (length < 1 || length > MAX_MEMO_BYTES) {
+    throw new RangeError(`memo must be 1 to ${MAX_MEMO_BYTES} UTF-8 bytes`);
+  }
+  return value;
 }
